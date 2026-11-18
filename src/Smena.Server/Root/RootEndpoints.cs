@@ -22,7 +22,7 @@ internal static class RootEndpoints
     public static IEndpointRouteBuilder MapRootApi(this IEndpointRouteBuilder routes)
     {
         // Вход — единственный адрес панели, доступный без cookie.
-        routes.MapPost("/api/root/login", LoginAsync);
+        routes.MapPost("/api/root/login", LoginAsync).RequireRateLimiting(RootSetup.LoginRateLimitPolicy);
 
         var api = routes.MapGroup("/api/root").RequireAuthorization(RootSetup.RootPolicy);
 

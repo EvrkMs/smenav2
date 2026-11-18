@@ -1,5 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
+  <PropertyGroup>
+    <!-- Локальные секреты разработки (Root:BootstrapPassword и т.п.) лежат
+         в user-secrets, а не в appsettings.Development.json. -->
+    <UserSecretsId>c5f9ecfe-a713-494b-b003-813471fe6b0e</UserSecretsId>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Smena.Core\Smena.Core.csproj" />
   </ItemGroup>

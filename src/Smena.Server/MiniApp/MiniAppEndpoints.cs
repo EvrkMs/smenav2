@@ -45,13 +45,16 @@ internal static class MiniAppEndpoints
         return routes;
     }
 
-    private static async Task<Results<Ok<EmployeeProfileResponse>, NotFound>> GetProfileAsync(
+    private static async Task<Results<Ok<EmployeeProfileResponse>, NotFound, UnauthorizedHttpResult>> GetProfileAsync(
         ClaimsPrincipal user,
         SmenaDbContext db,
         CancellationToken cancellationToken)
     {
-        var employeeId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var accountId = AccountId(user);
+        if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var employeeId)
+            || AccountId(user) is not { } accountId)
+        {
+            return TypedResults.Unauthorized();
+        }
 
         var employee = await db.Employees.FirstOrDefaultAsync(e => e.Id == employeeId, cancellationToken);
         if (employee is null)
@@ -79,14 +82,17 @@ internal static class MiniAppEndpoints
     /// История движений по счёту сотрудника, от новых к старым. Отменённые операции
     /// не показываются: в балансе их тоже нет, и сумма истории всегда равна балансу.
     /// </summary>
-    private static async Task<Ok<List<EmployeeMovementResponse>>> GetOperationsAsync(
+    private static async Task<Results<Ok<List<EmployeeMovementResponse>>, UnauthorizedHttpResult>> GetOperationsAsync(
         long? before,
         int? take,
         ClaimsPrincipal user,
         SmenaDbContext db,
         CancellationToken cancellationToken)
     {
-        var accountId = AccountId(user);
+        if (AccountId(user) is not { } accountId)
+        {
+            return TypedResults.Unauthorized();
+        }
 
         var movements = db.AccountMovements
             .AsNoTracking()
@@ -116,8 +122,14 @@ internal static class MiniAppEndpoints
         return TypedResults.Ok(page);
     }
 
-    private static int AccountId(ClaimsPrincipal user) =>
-        int.Parse(user.FindFirstValue(MiniAppAuthenticationHandler.AccountClaim)!, CultureInfo.InvariantCulture);
+    private static int? AccountId(ClaimsPrincipal user) =>
+        int.TryParse(
+            user.FindFirstValue(MiniAppAuthenticationHandler.AccountClaim),
+            NumberStyles.Integer,
+            CultureInfo.InvariantCulture,
+            out var accountId)
+            ? accountId
+            : null;
 
     private static string Truncate(string value, int length) => value.Length <= length ? value : value[..length];
 }

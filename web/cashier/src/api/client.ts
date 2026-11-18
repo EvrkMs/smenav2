@@ -1,32 +1,38 @@
 // ---------------------------------------------------------------------------
 // Клиент REST API кассы. Интерфейс раздаётся тем же сервером, поэтому адреса
-// относительные; токен устройства приходит от оболочки (window.__SMENA__)
-// или, при работе в обычном браузере, из localStorage.
+// относительные. Токен устройства обменивается на HttpOnly-cookie через
+// POST /api/device/session и в JavaScript не хранится: его нельзя украсть
+// через XSS и он не остаётся в localStorage между сеансами.
 //
 // Ничего не считает сам: все формулы и правила — на сервере.
 // ---------------------------------------------------------------------------
 
 declare global {
   interface Window {
-    /** Заполняет оболочка WebView2 до загрузки страницы. */
+    /** Заполняет оболочка WebView2 до загрузки страницы, только для обмена на cookie. */
     __SMENA__?: { token?: string };
   }
 }
 
-const TOKEN_STORAGE_KEY = 'smena.deviceToken';
-
+/** Токен из оболочки — живёт только до обмена на cookie. */
 export function getDeviceToken(): string | null {
-  return window.__SMENA__?.token || localStorage.getItem(TOKEN_STORAGE_KEY);
+  return window.__SMENA__?.token ?? null;
 }
 
-/** Только для работы в браузере без оболочки: оболочка передаёт токен сама. */
-export function saveDeviceToken(token: string): void {
-  localStorage.setItem(TOKEN_STORAGE_KEY, token.trim());
+/** Обменивает токен на HttpOnly-cookie. После вызова токен можно забыть. */
+export async function establishDeviceSession(token: string): Promise<void> {
+  const response = await fetch('/api/device/session', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token.trim()}` },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new ApiError('unauthorized', 'Сервер не принял токен устройства.');
+  }
 }
 
-export function forgetDeviceToken(): void {
-  localStorage.removeItem(TOKEN_STORAGE_KEY);
-}
+/** Запрос, который висит дольше этого времени, считается потерей связи. */
+const REQUEST_TIMEOUT_MS = 15_000;
 
 export type ApiErrorKind = 'network' | 'unauthorized' | 'rejected' | 'server';
 
@@ -61,8 +67,6 @@ interface RequestOptions {
 
 async function request(method: 'GET' | 'POST' | 'DELETE', path: string, options: RequestOptions = {}): Promise<Response> {
   const headers: Record<string, string> = {};
-  const token = getDeviceToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.requestKey) headers['Idempotency-Key'] = options.requestKey;
 
@@ -72,6 +76,7 @@ async function request(method: 'GET' | 'POST' | 'DELETE', path: string, options:
       method,
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch {
     throw new ApiError('network', 'Нет связи с сервером.');
@@ -248,13 +253,13 @@ export async function cancelPhotoSession(id: string): Promise<void> {
  * исключением с текстом для администратора.
  */
 export async function pastePhoto(sessionId: string, image: Blob): Promise<Photo> {
-  const headers: Record<string, string> = {};
-  const token = getDeviceToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-
   let response: Response;
   try {
-    response = await fetch(`/api/photo-sessions/${sessionId}/photos`, { method: 'POST', headers, body: image });
+    response = await fetch(`/api/photo-sessions/${sessionId}/photos`, {
+      method: 'POST',
+      body: image,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
   } catch {
     throw new ApiError('network', 'Нет связи с сервером.');
   }

@@ -3,6 +3,9 @@
 // браузер прикладывает её сам. Все правила и расчёты — на сервере.
 // ---------------------------------------------------------------------------
 
+/** Запрос, который висит дольше этого времени, считается потерей связи. */
+const REQUEST_TIMEOUT_MS = 15_000;
+
 export type ApiErrorKind = 'network' | 'unauthorized' | 'rejected' | 'server';
 
 export class ApiError extends Error {
@@ -41,6 +44,7 @@ async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: u
       headers,
       credentials: 'same-origin',
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch {
     throw new ApiError('network', 'Нет связи с сервером.');
@@ -208,10 +212,11 @@ export const api = {
   updateEmployee: (id: string, body: { name: string; hourlyRate: number; isActive: boolean; salaryThreadId: number | null }) =>
     put<void>(`/employees/${id}`, body),
 
-  operations: (filter: { type?: string; cancelled?: boolean }) => {
+  operations: (filter: { type?: string; cancelled?: boolean; take?: number }) => {
     const query = new URLSearchParams();
     if (filter.type) query.set('type', filter.type);
     if (filter.cancelled !== undefined) query.set('cancelled', String(filter.cancelled));
+    if (filter.take !== undefined) query.set('take', String(filter.take));
     return get<OperationListItem[]>(`/operations?${query}`);
   },
   operation: (id: string) => get<OperationDetail>(`/operations/${id}`),

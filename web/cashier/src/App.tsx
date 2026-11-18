@@ -9,8 +9,8 @@ import { SafeTicker } from './components/SafeTicker';
 import { Splash } from './components/Splash';
 import { TokenGate } from './components/TokenGate';
 import { useToast } from './components/ui/Toast';
-import { ApiError, forgetDeviceToken, getDeviceToken } from './api/client';
-import { refreshAll, useSafe } from './lib/appData';
+import { ApiError, establishDeviceSession, getConfig, getDeviceToken } from './api/client';
+import { refreshAll, useConfigError, useSafe } from './lib/appData';
 import './App.css';
 
 const tabs = [
@@ -27,24 +27,50 @@ type TabKey = (typeof tabs)[number]['key'];
 /** Как часто перечитывать сейф и сотрудников: другая касса или root могли их изменить. */
 const REFRESH_INTERVAL_MS = 15_000;
 
+type Phase = 'loading' | 'ready' | 'gate';
+
 export default function App() {
-  const [hasToken, setHasToken] = useState(() => getDeviceToken() !== null);
+  const [phase, setPhase] = useState<Phase>('loading');
 
-  if (!hasToken) return <TokenGate onSaved={() => setHasToken(true)} />;
+  useEffect(() => {
+    let cancelled = false;
 
-  return (
-    <Workspace
-      onTokenRejected={() => {
-        forgetDeviceToken();
-        setHasToken(getDeviceToken() !== null);
-      }}
-    />
-  );
+    (async () => {
+      // Оболочка WebView2 передаёт токен до загрузки страницы. Обмениваем его
+      // на HttpOnly-cookie и стираем из JavaScript — дальше токен не нужен.
+      const token = getDeviceToken();
+      if (token) {
+        try {
+          await establishDeviceSession(token);
+          if (window.__SMENA__) window.__SMENA__.token = undefined;
+        } catch {
+          // Не удалось обменять — ниже проверка покажет форму ввода.
+        }
+      }
+
+      try {
+        await getConfig();
+        if (!cancelled) setPhase('ready');
+      } catch {
+        if (!cancelled) setPhase('gate');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (phase === 'loading') return <Splash />;
+  if (phase === 'gate') return <TokenGate onSaved={() => setPhase('ready')} />;
+
+  return <Workspace onTokenRejected={() => setPhase('gate')} />;
 }
 
 function Workspace({ onTokenRejected }: { onTokenRejected: () => void }) {
   const toast = useToast();
   const safe = useSafe();
+  const configError = useConfigError();
   const [active, setActive] = useState<TabKey>('raport');
   // Вкладка монтируется один раз при первом посещении и больше не размонтируется —
   // так стейт формы (введённые суммы, строки отчёта и т.п.) не обнуляется при
@@ -120,6 +146,11 @@ function Workspace({ onTokenRejected }: { onTokenRejected: () => void }) {
         <span className="app-title">Смена</span>
         <div className="app-header-right">
           {offline && <span className="offline-badge">нет связи</span>}
+          {configError && (
+            <span className="offline-badge" title={configError}>
+              настройки не загружены
+            </span>
+          )}
           <button
             className="refresh-btn"
             title="Обновить данные с сервера (сотрудники, сейф)"

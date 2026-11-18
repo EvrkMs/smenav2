@@ -15,6 +15,9 @@ namespace Smena.Server.Shifts;
 /// <param name="Replayed">Запрос с таким ключом уже был выполнен — вторая смена не создана.</param>
 public readonly record struct ShiftCloseResult(Guid? ShiftId, ShiftCalculation? Calculation, bool Replayed)
 {
+    /// <summary>Ключ запроса уже использован другой операцией — ответ 409.</summary>
+    public bool Conflict { get; init; }
+
     public bool IsClosed => ShiftId is not null;
 }
 
@@ -70,15 +73,24 @@ public sealed class ShiftService(
                 .FirstOrDefaultAsync(cancellationToken);
 
             return existingShiftId is null
-                ? throw new InvalidOperationException("Ключ запроса уже использован другой операцией.")
+                ? new ShiftCloseResult(ShiftId: null, Calculation: null, Replayed: false) { Conflict = true }
                 : new ShiftCloseResult(existingShiftId, Calculation: null, Replayed: true);
         }
 
         // С этого момента в сессию нельзя ни догрузить фото, ни удалить их:
         // сколько посчитано ниже, столько и будет привязано к смене.
-        if (input.PhotoSessionId is { } lockedSessionId)
+        if (input.PhotoSessionId is { } lockedSessionId
+            && !await photos.LockOpenSessionAsync(lockedSessionId, cancellationToken))
         {
-            await photos.LockOpenSessionAsync(lockedSessionId, cancellationToken);
+            // Сессию закрыли параллельно: фото не успеет привязать, и смена
+            // уйдёт без снимков. Возвращаем отказ с понятной причиной.
+            var gone = await CalculateCoreAsync(
+                input,
+                cancellationToken,
+                new ShiftProblem(
+                    ShiftProblemCode.PhotoSessionGone,
+                    "Сессия загрузки фото уже закрыта. Начните закрытие смены заново."));
+            return new ShiftCloseResult(ShiftId: null, gone, Replayed: false);
         }
 
         // Баланс сейфа читается под той же блокировкой, поэтому расхождение
@@ -122,7 +134,10 @@ public sealed class ShiftService(
         return new ShiftCloseResult(shift.Id, calculation, Replayed: false);
     }
 
-    private async Task<ShiftCalculation> CalculateCoreAsync(ShiftInput input, CancellationToken cancellationToken)
+    private async Task<ShiftCalculation> CalculateCoreAsync(
+        ShiftInput input,
+        CancellationToken cancellationToken,
+        ShiftProblem? extraProblem = null)
     {
         var settings = await db.ClubSettings.AsNoTracking().SingleAsync(cancellationToken);
         var expectedSafe = await ledger.GetBalanceAsync(SystemAccounts.Safe, cancellationToken);
@@ -144,6 +159,6 @@ public sealed class ShiftService(
 
         var photoCount = await photos.CountPendingAsync(input.PhotoSessionId, cancellationToken);
 
-        return ShiftCalculator.Calculate(input, settings.ToShiftRules(), expectedSafe, photoCount, employees);
+        return ShiftCalculator.Calculate(input, settings.ToShiftRules(), expectedSafe, photoCount, employees, extraProblem);
     }
 }

@@ -26,8 +26,8 @@ export default function Employees() {
               <thead>
                 <tr>
                   <th>Имя</th>
-                  <th className="num">Ставка, ₽/ч</th>
                   <th className="num">Баланс, ₽</th>
+                  <th className="num">Ставка, ₽/ч</th>
                   <th>Telegram</th>
                   <th />
                 </tr>
@@ -39,8 +39,8 @@ export default function Employees() {
                       {e.name}
                       {!e.isActive && <span className="badge">отключён</span>}
                     </td>
-                    <td className="num">{e.hourlyRate}</td>
                     <td className={`num ${e.balance < 0 ? 'value-negative' : ''}`}>{formatMoney(e.balance)}</td>
+                    <td className="num">{e.hourlyRate}</td>
                     <td className="tabular muted">
                       {e.telegramId}
                       {e.telegramUsername && ` · @${e.telegramUsername}`}

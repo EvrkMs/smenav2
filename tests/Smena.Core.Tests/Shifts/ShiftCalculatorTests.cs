@@ -56,6 +56,35 @@ public sealed class ShiftCalculatorTests
     }
 
     [Fact]
+    public void Not_enough_money_in_the_safe_for_change_blocks_the_shift()
+    {
+        // В кассе меньше наличных, чем нужно оставить как размен: разницу
+        // пришлось бы взять из сейфа, а там на всю сумму не хватает.
+        var input = CleanShift() with { FactCash = 0, FactSafe = 100 };
+
+        var result = Calculate(input);
+
+        Assert.False(result.CanClose);
+        var problem = Assert.Single(result.Problems, p => p.Code == ShiftProblemCode.SafeInsufficientForChange);
+        Assert.Contains("недостаточно", problem.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Extra_problem_from_the_caller_blocks_the_shift()
+    {
+        var result = ShiftCalculator.Calculate(
+            CleanShift(),
+            Rules,
+            expectedSafe: 50000,
+            photoCount: 3,
+            Employees,
+            new ShiftProblem(ShiftProblemCode.PhotoSessionGone, "Сессия фото закрыта."));
+
+        Assert.False(result.CanClose);
+        Assert.Contains(result.Problems, p => p.Code == ShiftProblemCode.PhotoSessionGone);
+    }
+
+    [Fact]
     public void Clean_shift_matches_the_agreed_formulas()
     {
         var result = Calculate(CleanShift(E(Ivan, 8, 0), E(Maria, 4, 0)));

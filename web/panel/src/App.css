@@ -2,6 +2,7 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh; /* мобильные браузеры: без отрыва контента адресной строкой */
   background: var(--bg);
 }
 .raport-stack {
@@ -280,6 +281,10 @@
 .token-gate-card h3 { margin: 0 0 18px; font-family: var(--font-display); font-weight: 600; font-size: 18px; }
 
 .page-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 22px; align-items: start; }
+/* min-width: 0, чтобы панель с широкой таблицей не раздувала дорожку грида,
+   а таблица скроллилась внутри своего .table-scroll (актуально на телефоне). */
+.page-grid > * { min-width: 0; }
+.inline-fields > * { min-width: 0; }
 .page-wide { display: flex; flex-direction: column; gap: 22px; }
 
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
@@ -366,3 +371,74 @@
   padding: 24px 26px;
 }
 .detail-drawer h3 { margin: 0 0 4px; font-family: var(--font-display); font-weight: 600; font-size: 18px; }
+
+/* ---- Мобильная адаптация ----
+   Планшет по вертикали и узкие окна: навигация превращается в горизонтальную
+   ленту вкладок над контентом; контент по-прежнему скроллится внутри себя. */
+@media (max-width: 900px) {
+  .app-body { flex-direction: column; }
+  .token-gate { height: 100dvh; }
+
+  .tabs {
+    width: 100%;
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+    padding: 8px 10px;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+  .tab.active {
+    border-color: var(--brass);
+    background: var(--brass-soft);
+  }
+  .tab-content {
+    min-height: 0;
+    padding: 18px 20px;
+  }
+  .app-header { padding: 10px 16px; }
+}
+
+/* Телефон: экономные отступы, одна колонка, элементы на всю ширину. */
+@media (max-width: 640px) {
+  .app-header { padding: 10px 12px; gap: 8px; }
+  .app-header-right { gap: 8px; }
+  .app-title { font-size: 16px; }
+  .tab { padding: 7px 12px; font-size: 12.5px; }
+  .tab-content { padding: 14px; }
+
+  .page-grid,
+  .screen-grid,
+  .raport-grid,
+  .stockcount-grid { grid-template-columns: 1fr; gap: 14px; }
+  .stat-grid { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .photo-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+
+  .panel { padding: 16px 14px; }
+  .stat { padding: 14px 12px; }
+  .stat-value { font-size: 18px; }
+
+  .toolbar { gap: 10px; margin-bottom: 12px; }
+  .toolbar .field { flex: 1 1 100%; min-width: 0; }
+
+  .table { font-size: 13px; }
+  .table th { padding: 0 8px 8px 0; }
+  .table td { padding: 8px 8px 8px 0; }
+
+  .detail-drawer { width: 100%; padding: 18px 16px; }
+  .token-gate { padding: 16px; }
+
+  /* iOS Safari не приближает форму при фокусе, если текст в поле не меньше 16px */
+  .field-input { font-size: 16px; }
+  .token-box { font-size: 12px; }
+}

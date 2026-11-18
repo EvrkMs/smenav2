@@ -34,7 +34,11 @@ export const PAGE_SIZE = 30;
 async function get<T>(initData: string, path: string): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api/me${path}`, { headers: { Authorization: `tma ${initData}` }, cache: 'no-store' });
+    response = await fetch(`/api/me${path}`, {
+      headers: { Authorization: `tma ${initData}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    });
   } catch {
     throw new ApiError('network');
   }

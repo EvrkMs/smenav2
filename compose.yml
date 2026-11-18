@@ -1,0 +1,55 @@
+# Запуск только контейнера приложения. База — внешняя (общий PostgreSQL сервера),
+# её контейнера здесь нет: задайте DB_HOST/DB_NETWORK/DB_PASSWORD в корневом .env.
+#
+#   cp .env.example .env   # заполнить секреты
+#   docker compose up -d --remove-orphans
+#
+# Образ собирается отдельно: docker build -t smenav2:latest .
+name: smenav2
+
+services:
+  app:
+    image: ${SMENA_IMAGE:-smenav2:latest}
+    restart: unless-stopped
+    # Сторож исходящих подключений (docker/entrypoint.sh): правила ставятся от root,
+    # затем сервер работает от пользователя app без возможностей ядра.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP, KILL]
+    environment:
+      Database__ConnectionString: Host=${DB_HOST:-db};Database=smenav2;Username=smenav2;Password=${DB_PASSWORD:?задайте DB_PASSWORD в .env}
+      Root__BootstrapPassword: ${ROOT_PASSWORD:?задайте ROOT_PASSWORD в .env}
+      Cashier__BootstrapToken: ${CASHIER_TOKEN:?задайте CASHIER_TOKEN в .env}
+      # Адрес, который попадает в QR для загрузки фото с телефона.
+      Photos__PublicBaseUrl: https://${SMENA_DOMAIN:?задайте SMENA_DOMAIN в .env}
+      # Контейнер доступен только из сети caddy: доверять X-Forwarded-* можно.
+      ForwardedHeaders__TrustAll: "true"
+      # Необязательные настройки; пустые значения выключают часть возможностей.
+      Telegram__BotToken: ${TELEGRAM_BOT_TOKEN:-}
+      Telegram__ProxyUri: ${TELEGRAM_PROXY_URI:-}
+      MoySklad__Token: ${MOYSKLAD_TOKEN:-}
+      # Сторож исходящих подключений: только отладка, по умолчанию включён.
+      EGRESS_FIREWALL: ${EGRESS_FIREWALL:-on}
+      EGRESS_ALLOW: ${EGRESS_ALLOW:-}
+      EGRESS_REFRESH_SECONDS: ${EGRESS_REFRESH_SECONDS:-300}
+    volumes:
+      - photos:/data/photos
+      - keys:/data/keys
+    networks:
+      - db
+      - caddy
+    labels:
+      caddy: ${SMENA_DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 8080}}"
+      # acme_dns задаётся глобально; метка caddy.tls здесь ломает все сайты сразу.
+
+volumes:
+  photos:
+  keys:
+
+networks:
+  caddy:
+    external: true
+  # Сеть, в которой живёт внешний PostgreSQL. Контейнера базы здесь нет.
+  db:
+    name: ${DB_NETWORK:-smena}
+    external: true

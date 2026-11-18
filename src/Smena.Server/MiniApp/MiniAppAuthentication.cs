@@ -51,11 +51,13 @@ internal sealed class MiniAppAuthenticationHandler(
     private const string Prefix = "tma ";
 
     /// <summary>
-    /// Сколько действует строка после запуска MiniApp. Telegram выдаёт её один раз
-    /// на запуск, поэтому срок — с запасом на долго открытое приложение; после
-    /// него достаточно открыть MiniApp заново.
+    /// Сколько действует строка после запуска MiniApp. Подписанная строка — это
+    ///Bearer-токен: если её перехватят, злоумышленник сможет представиться
+    /// сотрудником. 24 часа давали слишком широкое окно, поэтому оставляем час —
+    /// на одну смену хватает, а открытый дольше кабинет просто обновляется
+    /// повторным запуском MiniApp из Telegram.
     /// </summary>
-    private static readonly TimeSpan MaxAge = TimeSpan.FromHours(24);
+    private static readonly TimeSpan MaxAge = TimeSpan.FromHours(1);
 
     private static readonly Func<SmenaDbContext, long, CancellationToken, Task<EmployeeIdentity?>> FindEmployeeQuery =
         EF.CompileAsyncQuery((SmenaDbContext context, long telegramId, CancellationToken _) =>

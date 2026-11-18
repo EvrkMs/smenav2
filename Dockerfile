@@ -61,4 +61,9 @@ ENV ASPNETCORE_HTTP_PORTS=8080 \
 EXPOSE 8080
 VOLUME ["/data/photos", "/data/keys"]
 
+# Проверка живости для docker compose --wait и оркестраторов: отдельный адрес
+# /health/live не обращается к базе, поэтому не даёт ложных перезапусков.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
+    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'
+
 ENTRYPOINT ["/usr/local/bin/smena-entrypoint"]

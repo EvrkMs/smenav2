@@ -19,6 +19,9 @@ const fallbackConfig: ShiftConfig = { cashFloat: 1000, maxEmployees: 3, maxTotal
 let employees: Employee[] = [];
 let safe: number | null = null;
 let config: ShiftConfig = fallbackConfig;
+// Настройки смены (размен, лимиты, минимум фото) не декоративные: если их не
+// удалось прочитать, нельзя молчать и пользоваться встроенными значениями.
+let configError: string | null = null;
 
 const listeners = new Set<Listener>();
 
@@ -45,6 +48,11 @@ export function useConfig(): ShiftConfig {
   return useSyncExternalStore(subscribe, () => config);
 }
 
+/** Текст ошибки загрузки настроек смены; null — настройки актуальны. */
+export function useConfigError(): string | null {
+  return useSyncExternalStore(subscribe, () => configError);
+}
+
 /** Баланс сейфа из ответа сервера на операцию — без лишнего запроса. */
 export function setSafe(value: number): void {
   safe = value;
@@ -62,8 +70,15 @@ export async function refreshSafe(): Promise<void> {
 }
 
 async function refreshConfig(): Promise<void> {
-  config = await getConfig();
-  emit();
+  try {
+    config = await getConfig();
+    configError = null;
+  } catch (e) {
+    configError = e instanceof Error ? e.message : 'Не удалось загрузить настройки смены.';
+    throw e;
+  } finally {
+    emit();
+  }
 }
 
 /** Обновляет всё разом; бросает первую ошибку, если хотя бы один запрос упал. */

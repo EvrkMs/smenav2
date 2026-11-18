@@ -47,15 +47,17 @@ export default function Categories() {
             <p className="muted hint" style={{ marginTop: -8 }}>
               {hint}
             </p>
-            <table className="table">
-              <tbody>
-                {(data ?? [])
-                  .filter((c) => c.kind === kind)
-                  .map((c) => (
-                    <CategoryRow key={c.id} category={c} onChanged={reload} />
-                  ))}
-              </tbody>
-            </table>
+            <div className="table-scroll">
+              <table className="table">
+                <tbody>
+                  {(data ?? [])
+                    .filter((c) => c.kind === kind)
+                    .map((c) => (
+                      <CategoryRow key={c.id} category={c} onChanged={reload} />
+                    ))}
+                </tbody>
+              </table>
+            </div>
           </Panel>
         ))}
       </div>

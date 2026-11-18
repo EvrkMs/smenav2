@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { calculateShift, closeShift, type ShiftCalculation, type ShiftInput } from '../api/client';
+import { ApiError, calculateShift, closeShift, type ShiftCalculation, type ShiftInput } from '../api/client';
 import { useCall, useRequestKey } from '../api/hooks';
-import { refreshEmployees, setSafe, useConfig, useEmployees, useSafe } from '../lib/appData';
+import { refreshEmployees, refreshSafe, useConfig, useEmployees, useSafe } from '../lib/appData';
 import { Button, NumberField, Panel, Select, TextField } from '../components/ui/primitives';
 import { useConfirm } from '../components/ui/ConfirmDialog';
 import { useToast } from '../components/ui/Toast';
@@ -52,6 +52,10 @@ export default function Raport() {
   const [reason, setReason] = usePersistedState('raport_reason', '');
 
   const [calculation, setCalculation] = useState<ShiftCalculation | null>(null);
+  // Причина, по которой предпросмотр недоступен: текст сервера (400/422) или
+  // обычная потеря связи. Раньше всё сводилось к «нет связи» и сообщение от
+  // сервера терялось.
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Фото снимают с телефона до отправки отчёта; к смене их привязывает сервер.
@@ -105,11 +109,20 @@ export default function Raport() {
     const timer = window.setTimeout(() => {
       calculateShift(input)
         .then((result) => {
-          if (seq === previewSeq.current) setCalculation(result);
+          if (seq !== previewSeq.current) return;
+          setCalculation(result);
+          setPreviewError(null);
         })
-        .catch(() => {
-          // Связи нет: предпросмотр пропадает, кнопка закрытия блокируется.
-          if (seq === previewSeq.current) setCalculation(null);
+        .catch((e: unknown) => {
+          if (seq !== previewSeq.current) return;
+          setCalculation(null);
+          // 400/422 — осознанный отказ сервера с текстом для администратора;
+          // всё остальное — потеря связи. В обоих случаях закрытие блокируется.
+          setPreviewError(
+            e instanceof ApiError && e.kind === 'rejected'
+              ? e.message
+              : 'Нет связи с сервером — расчёт смены недоступен.',
+          );
         });
     }, PREVIEW_DELAY_MS);
     return () => window.clearTimeout(timer);
@@ -173,7 +186,12 @@ export default function Raport() {
       ) {
         next.push({ ...emptyRow });
       }
-      if (patch.employeeId === '') return next.slice(0, index + 1);
+      if (patch.employeeId === '') {
+        // Убираем только очищенную строку: slice(0, index+1) выбрасывал все
+        // строки ниже, поэтому потеря часовых и минусов была массовой.
+        next.splice(index, 1);
+        return next.length > 0 ? next : [{ ...emptyRow }];
+      }
       return next;
     });
   };
@@ -203,7 +221,7 @@ export default function Raport() {
   };
 
   const handleSend = async () => {
-    if (!calculation) return toast('error', 'Нет связи с сервером — расчёт смены недоступен.');
+    if (!calculation) return toast('error', previewError ?? 'Нет связи с сервером — расчёт смены недоступен.');
     if (!calculation.canClose) {
       // Не хватает фото — сразу открываем окно: там и вставка с кассы, и QR для телефона.
       if (calculation.problems.some((p) => p.code === 'NotEnoughPhotos')) {
@@ -264,7 +282,9 @@ export default function Raport() {
     }
 
     toast('success', 'Смена закрыта.');
-    setSafe(calculation.safeAfter);
+    // Предпросчёт мог устареть за время подтверждений: баланс после закрытия
+    // берём с сервера, а не из расчёта, показанного до отправки.
+    void refreshSafe().catch(() => undefined);
     photos.forget();
     clearForm();
     renewRequestKey();
@@ -411,7 +431,7 @@ export default function Raport() {
             )}
           </>
         ) : (
-          <p className="muted">Расчёт недоступен: нет связи с сервером.</p>
+          <p className="muted">{previewError ?? 'Расчёт недоступен: нет связи с сервером.'}</p>
         )}
 
         <Button disabled={busy || !calculation || (!calculation.canClose && !photoMissing)} onClick={handleSend}>

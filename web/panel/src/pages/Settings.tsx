@@ -157,14 +157,22 @@ function Devices() {
   const { data, reload } = useLoad(() => api.devices(), []);
   const [name, setName] = useState('');
   const [issued, setIssued] = useState<{ name: string; token: string } | null>(null);
+  const [issuing, setIssuing] = useState(false);
 
   const create = async () => {
-    if (!name.trim()) return;
-    const result = await call(api.createDevice(name.trim()));
-    if (result) {
-      setIssued({ name: result.name, token: result.token });
-      setName('');
-      reload();
+    const value = name.trim();
+    // Выдача токена не идемпотентна: два быстрых клика создавали два устройства.
+    if (!value || issuing) return;
+    setIssuing(true);
+    try {
+      const result = await call(api.createDevice(value));
+      if (result) {
+        setIssued({ name: result.name, token: result.token });
+        setName('');
+        reload();
+      }
+    } finally {
+      setIssuing(false);
     }
   };
 
@@ -180,25 +188,27 @@ function Devices() {
 
   return (
     <Panel title="Устройства кассы">
-      <table className="table">
-        <tbody>
-          {(data ?? []).map((d) => (
-            <tr key={d.id} className={d.revokedAt ? 'dimmed' : ''}>
-              <td>
-                {d.name}
-                <div className="muted">выдано {formatDateTime(d.createdAt)}</div>
-              </td>
-              <td>
-                {!d.revokedAt && (
-                  <Button variant="ghost" className="btn-small" onClick={() => revoke(d.id, d.name)}>
-                    Отозвать
-                  </Button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="table-scroll">
+        <table className="table">
+          <tbody>
+            {(data ?? []).map((d) => (
+              <tr key={d.id} className={d.revokedAt ? 'dimmed' : ''}>
+                <td>
+                  {d.name}
+                  <div className="muted">выдано {formatDateTime(d.createdAt)}</div>
+                </td>
+                <td>
+                  {!d.revokedAt && (
+                    <Button variant="ghost" className="btn-small" onClick={() => revoke(d.id, d.name)}>
+                      Отозвать
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       {issued && (
         <>
@@ -211,8 +221,8 @@ function Devices() {
 
       <p className="section-title">Новое устройство</p>
       <TextField label="Название" value={name} onChange={(e) => setName(e.target.value)} />
-      <Button disabled={!name.trim()} onClick={create}>
-        Выдать токен
+      <Button disabled={!name.trim() || issuing} onClick={() => void create()}>
+        {issuing ? 'Выдаю…' : 'Выдать токен'}
       </Button>
     </Panel>
   );

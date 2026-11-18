@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '../components/ui/Toast';
 import { ApiError, newRequestKey } from './client';
 
@@ -53,14 +53,26 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): { data: T |
 /**
  * Ключ запроса для денежной операции: один и тот же, пока не изменилась форма
  * (повтор после обрыва связи не проведёт операцию дважды); после успеха — renew().
+ * Ключ хранится в ref: useMemo не гарантирует, что React не выбросит значение.
  */
 export function useRequestKey(content: unknown): [string, () => void] {
-  const [generation, setGeneration] = useState(0);
   const fingerprint = JSON.stringify(content);
+  const previousFingerprint = useRef(fingerprint);
+  const keyRef = useRef('');
+  if (!keyRef.current) keyRef.current = newRequestKey();
+  const [, setVersion] = useState(0);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const key = useMemo(() => newRequestKey(), [fingerprint, generation]);
-  const renew = useCallback(() => setGeneration((g) => g + 1), []);
+  useEffect(() => {
+    if (previousFingerprint.current === fingerprint) return;
+    previousFingerprint.current = fingerprint;
+    keyRef.current = newRequestKey();
+    setVersion((v) => v + 1);
+  }, [fingerprint]);
 
-  return [key, renew];
+  const renew = useCallback(() => {
+    keyRef.current = newRequestKey();
+    setVersion((v) => v + 1);
+  }, []);
+
+  return [keyRef.current, renew];
 }

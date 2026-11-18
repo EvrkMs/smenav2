@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, getMovements, getProfile, PAGE_SIZE, type ApiErrorKind, type Movement, type Profile } from './api';
 import { formatDay, formatMoney, formatSigned, formatTime } from './format';
 
@@ -19,13 +19,22 @@ const ERROR_TEXT: Record<ApiErrorKind, { title: string; hint: string }> = {
 export default function App({ initData }: { initData: string | null }) {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState(false);
+  // Перезагрузка по visibilitychange и догрузка старой страницы могут идти
+  // одновременно. Номер поколения показывает, какой ответ ещё актуален.
+  const generation = useRef(0);
 
   const load = useCallback(async () => {
     if (!initData) return;
+    const seq = ++generation.current;
+    setLoadingMore(false);
+    setMoreError(false);
     try {
       const [profile, movements] = await Promise.all([getProfile(initData), getMovements(initData)]);
+      if (seq !== generation.current) return;
       setState({ status: 'ready', profile, movements, hasMore: movements.length === PAGE_SIZE });
     } catch (e) {
+      if (seq !== generation.current) return;
       setState({ status: 'error', kind: e instanceof ApiError ? e.kind : 'server' });
     }
   }, [initData]);
@@ -44,18 +53,30 @@ export default function App({ initData }: { initData: string | null }) {
   }, [load]);
 
   const loadMore = async () => {
-    if (!initData || state.status !== 'ready' || loadingMore) return;
+    if (!initData || state.status !== 'ready' || loadingMore || !state.hasMore) return;
     const last = state.movements.at(-1);
     if (!last) return;
 
+    const seq = generation.current;
     setLoadingMore(true);
+    setMoreError(false);
     try {
       const older = await getMovements(initData, last.id);
-      setState({ ...state, movements: [...state.movements, ...older], hasMore: older.length === PAGE_SIZE });
-    } catch (e) {
-      setState({ status: 'error', kind: e instanceof ApiError ? e.kind : 'server' });
+      if (seq !== generation.current) return;
+      // Функциональное обновление: если список за это время перезагрузился,
+      // не затираем новую первую страницу старым снимком.
+      setState((prev) =>
+        prev.status === 'ready'
+          ? { ...prev, movements: [...prev.movements, ...older], hasMore: older.length === PAGE_SIZE }
+          : prev,
+      );
+    } catch {
+      if (seq !== generation.current) return;
+      // Ошибка догрузки не выбрасывает уже показанную историю — её можно
+      // повторить, не теряя загруженные страницы.
+      setMoreError(true);
     } finally {
-      setLoadingMore(false);
+      if (seq === generation.current) setLoadingMore(false);
     }
   };
 
@@ -95,6 +116,14 @@ export default function App({ initData }: { initData: string | null }) {
         <button className="button" disabled={loadingMore} onClick={() => void loadMore()}>
           {loadingMore ? 'Загружаю…' : 'Показать ещё'}
         </button>
+      )}
+      {moreError && (
+        <p className="hint">
+          Не удалось загрузить предыдущие записи.{' '}
+          <button className="button" disabled={loadingMore} onClick={() => void loadMore()}>
+            Повторить
+          </button>
+        </p>
       )}
     </main>
   );

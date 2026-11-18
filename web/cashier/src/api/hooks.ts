@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '../components/ui/Toast';
 import { ApiError, newRequestKey } from './client';
 
@@ -29,14 +29,28 @@ export function useCall() {
  * раз, сервер узнает повтор и не проведёт операцию дважды. Изменили форму —
  * ключ новый. После успеха вызывается renew(), чтобы такая же операция
  * следом (вторая покупка на ту же сумму) считалась отдельной.
+ *
+ * Ключ лежит в ref: useMemo не гарантирует сохранность значения (React вправе
+ * выбросить его), а для идемпотентности важно, что ключ не меняется сам.
  */
 export function useRequestKey(content: unknown): [string, () => void] {
-  const [generation, setGeneration] = useState(0);
   const fingerprint = JSON.stringify(content);
+  const previousFingerprint = useRef(fingerprint);
+  const keyRef = useRef('');
+  if (!keyRef.current) keyRef.current = newRequestKey();
+  const [, setVersion] = useState(0);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const key = useMemo(() => newRequestKey(), [fingerprint, generation]);
-  const renew = useCallback(() => setGeneration((g) => g + 1), []);
+  useEffect(() => {
+    if (previousFingerprint.current === fingerprint) return;
+    previousFingerprint.current = fingerprint;
+    keyRef.current = newRequestKey();
+    setVersion((v) => v + 1);
+  }, [fingerprint]);
 
-  return [key, renew];
+  const renew = useCallback(() => {
+    keyRef.current = newRequestKey();
+    setVersion((v) => v + 1);
+  }, []);
+
+  return [keyRef.current, renew];
 }

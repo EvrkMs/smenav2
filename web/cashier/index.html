@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Секрет сессии фото живёт в адресе страницы /u/<токен>: не отдаём его сторонним ресурсам. -->
+    <meta name="referrer" content="no-referrer" />
     <title>Смена</title>
     <!--
       Google Fonts CDN — тянется в рантайме WebView2 (не при сборке), поэтому не упирается

@@ -6,9 +6,10 @@ obj/
 *.user
 node_modules/
 dist/
-deploy/.env
-# локальный конфиг развёртывания: в репозиторий не попадает
-deploy/docker-compose.prod.yml
+# секреты развёртывания: шаблон .env.example отдаётся в Git, сам .env — нет
+.env
+# старый каталог развёртывания остаётся локальным; в Git инфраструктура только в корне
+deploy/
 # сборки интерфейсов (web/* → wwwroot); страница загрузки фото wwwroot/upload — исходник, она в репозитории
 src/Smena.Server/wwwroot/cashier/
 src/Smena.Server/wwwroot/panel/

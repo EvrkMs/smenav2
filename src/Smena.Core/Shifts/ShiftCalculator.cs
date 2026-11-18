@@ -22,13 +22,18 @@ public static class ShiftCalculator
         ShiftRules rules,
         int expectedSafe,
         int photoCount,
-        IReadOnlyDictionary<Guid, ShiftEmployeeInfo> employees)
+        IReadOnlyDictionary<Guid, ShiftEmployeeInfo> employees,
+        ShiftProblem? extraProblem = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(employees);
 
         var problems = new List<ShiftProblem>();
+        if (extraProblem is { } problem)
+        {
+            problems.Add(problem);
+        }
 
         // Суммы вне диапазона для расчёта заменяются нулём: проблема уже записана,
         // а предпросмотр не должен падать на переполнении.
@@ -43,6 +48,16 @@ public static class ShiftCalculator
         // Каждое слагаемое не больше MaxAmount, поэтому int не переполняется.
         var programTotal = skladCash + skladNonCash + langameCash + langameNonCash;
         var cashToSafe = factCash - rules.CashFloat;
+
+        // Размен может потребоваться из сейфа, если в кассе меньше наличных,
+        // чем нужно оставить. Забрать из сейфа больше, чем в нём есть, нельзя.
+        if (factSafe + cashToSafe < 0)
+        {
+            problems.Add(new ShiftProblem(
+                ShiftProblemCode.SafeInsufficientForChange,
+                $"В сейфе недостаточно средств для размена: нужно {-cashToSafe}, есть {factSafe}."));
+        }
+
         var revenue = cashToSafe + factNonCash;
         var cashDiscrepancy = factCash + factNonCash - programTotal;
         var safeDiscrepancy = factSafe - expectedSafe;

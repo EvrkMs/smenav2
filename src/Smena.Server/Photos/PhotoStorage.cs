@@ -54,7 +54,22 @@ public sealed partial class PhotoStorage
         _logger = logger;
     }
 
-    public string FullPath(string relativePath) => Path.Combine(_root, relativePath);
+    /// <summary>
+    /// Превращает относительный путь из базы в полный. Путь, выходящий за пределы
+    /// хранилища (например, <c>../../etc/passwd</c>), отвергается: в базе и в
+    /// запросе к файлу может оказаться что угодно.
+    /// </summary>
+    public string FullPath(string relativePath)
+    {
+        var path = Path.GetFullPath(Path.Combine(_root, relativePath));
+        var prefix = Path.EndsInDirectorySeparator(_root) ? _root : _root + Path.DirectorySeparatorChar;
+        if (!path.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Путь фото выходит за пределы каталога хранилища.", nameof(relativePath));
+        }
+
+        return path;
+    }
 
     /// <summary>Сохраняет файл и возвращает путь для записи в базу.</summary>
     public async Task<string> SaveAsync(Guid photoId, DateTimeOffset now, ReadOnlyMemory<byte> jpeg, CancellationToken cancellationToken)
@@ -97,7 +112,7 @@ public sealed partial class PhotoStorage
             {
                 File.Delete(FullPath(relativePath));
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 LogDeleteFailed(_logger, relativePath, e);
             }

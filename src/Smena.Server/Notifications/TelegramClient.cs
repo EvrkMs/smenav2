@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
@@ -86,7 +87,11 @@ public sealed class TelegramClient : ITelegramClient, IDisposable
     private static readonly TimeSpan PhotosTimeout = TimeSpan.FromSeconds(90);
 
     private readonly HttpClient _http;
-    private readonly string _baseUrl;
+    private readonly string _token;
+
+    // Токен не хранится в адресе: HttpRequestException и логи прокси могут
+    // включить адрес запроса в текст ошибки, который попадает в базу и журнал.
+    private const string ApiBaseUrl = "https://api.telegram.org/bot";
 
     public TelegramClient(IOptions<TelegramOptions> options)
     {
@@ -108,7 +113,7 @@ public sealed class TelegramClient : ITelegramClient, IDisposable
 
         // Общий таймаут выключен: у текста и у альбома он разный и задаётся на каждый запрос.
         _http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        _baseUrl = $"https://api.telegram.org/bot{settings.BotToken}/";
+        _token = settings.BotToken ?? string.Empty;
     }
 
     public async Task<TelegramSendResult> SendMessageAsync(
@@ -170,15 +175,24 @@ public sealed class TelegramClient : ITelegramClient, IDisposable
                 media[index] = new InputMediaPhoto("photo", "attach://" + name, index == 0 && caption.Length > 0 ? caption : null);
             }
 
-            form.Add(new StringContent(JsonSerializer.Serialize(media, TelegramJsonContext.Default.InputMediaPhotoArray)), "media");
+            // Bot API принимает поле media только как JSON; StringContent без
+            // типа отдаёт text/plain, и Telegram отвергает альбом.
+            form.Add(new StringContent(
+                JsonSerializer.Serialize(media, TelegramJsonContext.Default.InputMediaPhotoArray),
+                Encoding.UTF8,
+                "application/json"), "media");
             return await PostAsync("sendMediaGroup", form, PhotosTimeout, cancellationToken);
         }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Файл удалён с диска: повторять бессмысленно.
-            return new TelegramSendResult(TelegramOutcome.Permanent, Error: $"Файл фото не найден: {e.Message}");
+            // Файл пропал, занят другим процессом или недоступен: повтор SendPhotos
+            // не поможет, но сообщение не должно блокировать всю очередь.
+            return new TelegramSendResult(TelegramOutcome.Permanent, Error: $"Файл фото недоступен: {e.Message}");
         }
     }
+
+    private string Redact(string message) =>
+        _token.Length == 0 ? message : message.Replace(_token, "***", StringComparison.Ordinal);
 
     public void Dispose() => _http.Dispose();
 
@@ -197,7 +211,7 @@ public sealed class TelegramClient : ITelegramClient, IDisposable
             using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limited.CancelAfter(timeout);
 
-            using var http = await _http.PostAsync(_baseUrl + method, content, limited.Token);
+            using var http = await _http.PostAsync($"{ApiBaseUrl}{_token}/{method}", content, limited.Token);
 
             // Telegram отвечает JSON и при ошибках; код ответа дублируется в error_code.
             response = await http.Content.ReadFromJsonAsync(TelegramJsonContext.Default.TelegramResponse, limited.Token);
@@ -206,7 +220,7 @@ public sealed class TelegramClient : ITelegramClient, IDisposable
                                   || (e is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             // Нет сети, недоступен прокси, истёк таймаут, вместо JSON пришла страница-заглушка.
-            return new TelegramSendResult(TelegramOutcome.Transient, Error: $"Нет связи с Telegram: {e.Message}");
+            return new TelegramSendResult(TelegramOutcome.Transient, Error: $"Нет связи с Telegram: {Redact(e.Message)}");
         }
 
         if (response is { Ok: true } && TryReadMessageId(response.Result, out var messageId))

@@ -78,7 +78,16 @@ internal static class PhotoEndpoints
     /// <summary>Отдаёт сохранённый снимок. Файла нет на диске (удалён руками) — 404, а не ошибка сервера.</summary>
     public static IResult PhotoFile(PhotoStorage storage, string relativePath, HttpContext context)
     {
-        var path = storage.FullPath(relativePath);
+        string path;
+        try
+        {
+            path = storage.FullPath(relativePath);
+        }
+        catch (ArgumentException)
+        {
+            return TypedResults.NotFound();
+        }
+
         if (!File.Exists(path))
         {
             return TypedResults.NotFound();

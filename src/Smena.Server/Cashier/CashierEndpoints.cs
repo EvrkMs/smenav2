@@ -17,6 +17,10 @@ internal static class CashierEndpoints
 
     public static IEndpointRouteBuilder MapCashierApi(this IEndpointRouteBuilder routes)
     {
+        // Обмен токена из оболочки (или из формы) на HttpOnly-cookie. Адрес
+        // публичный: он и нужен, чтобы получить cookie, но сам токен проверяется.
+        routes.MapPost("/api/device/session", EstablishDeviceSessionAsync);
+
         var api = routes.MapGroup("/api").RequireAuthorization(DeviceAuthenticationHandler.CashierPolicy);
 
         api.MapGet("/config", GetConfigAsync);
@@ -44,6 +48,49 @@ internal static class CashierEndpoints
             MoveSafeAsync(isIncome: false, request, idempotencyKey, user, operations, ledger, cancellationToken));
 
         return routes;
+    }
+
+    /// <summary>
+    /// Проверяет токен устройства и выставляет HttpOnly-cookie. Дальше браузер
+    /// отправляет cookie сам, и токен больше не хранится в JavaScript.
+    /// </summary>
+    private static async Task<IResult> EstablishDeviceSessionAsync(
+        HttpContext http,
+        SmenaDbContext db,
+        IWebHostEnvironment environment,
+        CancellationToken cancellationToken)
+    {
+        const string prefix = "Bearer ";
+        var header = http.Request.Headers.Authorization;
+        var value = header.Count == 1 ? header[0] ?? string.Empty : string.Empty;
+        if (!value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return TypedResults.Unauthorized();
+        }
+
+        var token = value[prefix.Length..].Trim();
+        if (!Device.TryHashToken(token, out var hash))
+        {
+            return TypedResults.Unauthorized();
+        }
+
+        var known = await db.Devices.AsNoTracking()
+            .AnyAsync(device => device.TokenHash == hash && device.RevokedAt == null, cancellationToken);
+        if (!known)
+        {
+            return TypedResults.Unauthorized();
+        }
+
+        http.Response.Cookies.Append(DeviceAuthenticationHandler.CookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = !environment.IsDevelopment(),
+            SameSite = SameSiteMode.Strict,
+            Path = "/",
+            MaxAge = TimeSpan.FromDays(30),
+        });
+
+        return TypedResults.NoContent();
     }
 
     /// <summary>
@@ -175,7 +222,7 @@ internal static class CashierEndpoints
         CancellationToken cancellationToken) =>
         TypedResults.Ok(ShiftCalculationResponse.From(await shifts.CalculateAsync(input, cancellationToken)));
 
-    private static async Task<Results<Ok<ShiftClosedResponse>, UnprocessableEntity<ShiftRejectedResponse>, BadRequest<ErrorResponse>>> CloseShiftAsync(
+    private static async Task<Results<Ok<ShiftClosedResponse>, UnprocessableEntity<ShiftRejectedResponse>, BadRequest<ErrorResponse>, Conflict<ErrorResponse>>> CloseShiftAsync(
         ShiftInput input,
         [FromHeader(Name = IdempotencyHeader)] string? idempotencyKey,
         ClaimsPrincipal user,
@@ -188,6 +235,12 @@ internal static class CashierEndpoints
         }
 
         var result = await shifts.CloseAsync(input, key, CashierActor(user), cancellationToken);
+
+        if (result.Conflict)
+        {
+            return TypedResults.Conflict(new ErrorResponse(
+                "Ключ запроса уже использован другой операцией. Сгенерируйте новый ключ."));
+        }
 
         if (result.ShiftId is { } shiftId)
         {

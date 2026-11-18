@@ -21,31 +21,49 @@ public sealed partial class OutboxDispatcher(
     /// <returns>Сколько сообщений отправлено за проход.</returns>
     public async Task<int> DispatchPendingAsync(CancellationToken cancellationToken)
     {
-        var batch = await db.OutboxMessages
-            .Where(static message => message.Status == OutboxStatus.Pending)
-            .OrderBy(static message => message.Sequence)
-            .Take(BatchSize)
-            .ToListAsync(cancellationToken);
-
+        var pending = (short)OutboxStatus.Pending;
         var sent = 0;
 
-        foreach (var message in batch)
+        // Берём по одному сообщению под строковой блокировкой: второй экземпляр
+        // сервера пропустит занятую строку. Транзакция фиксируется сразу после
+        // каждого сообщения, поэтому падение не откатывает уже сохранённые
+        // статусы — в отличие от одной транзакции на весь пакет.
+        // Npgsql EF Core 10 не имеет ForUpdate() в LINQ, поэтому используется SQL.
+        for (var processed = 0; processed < BatchSize; processed++)
         {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            var message = await db.OutboxMessages
+                .FromSqlInterpolated($"SELECT * FROM outbox_messages WHERE status_id = {pending} ORDER BY sequence LIMIT 1 FOR UPDATE SKIP LOCKED")
+                .FirstOrDefaultAsync(cancellationToken);
+
             var now = time.GetUtcNow();
 
             // Порядок важнее скорости: пока самое старое сообщение ждёт повтора,
             // более новые не обгоняют его.
-            if (message.NextAttemptAt > now)
+            if (message is null || message.NextAttemptAt > now)
             {
+                await transaction.CommitAsync(cancellationToken);
                 break;
             }
 
-            var result = message switch
+            TelegramSendResult result;
+            try
             {
-                { PhotosShiftId: { } shiftId } => await SendPhotosAsync(message, shiftId, cancellationToken),
-                { ReplyToSequence: { } original } => await SendReplyAsync(message, original, cancellationToken),
-                _ => await telegram.SendMessageAsync(message.ChatId, message.ThreadId, message.Text, null, cancellationToken),
-            };
+                result = message switch
+                {
+                    { PhotosShiftId: { } shiftId } => await SendPhotosAsync(message, shiftId, cancellationToken),
+                    { ReplyToSequence: { } original } => await SendReplyAsync(message, original, cancellationToken),
+                    _ => await telegram.SendMessageAsync(message.ChatId, message.ThreadId, message.Text, null, cancellationToken),
+                };
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // Непредвиденная ошибка preparation (битый путь фото, неверный
+                // формат данных) не должна вечно блокировать начало очереди.
+                LogPreparationFailed(logger, message.Sequence, e);
+                result = new TelegramSendResult(TelegramOutcome.Permanent, Error: $"Ошибка подготовки сообщения: {e.Message}");
+            }
 
             switch (result.Outcome)
             {
@@ -66,9 +84,10 @@ public sealed partial class OutboxDispatcher(
                     break;
             }
 
-            // Сохраняем после каждого сообщения: если процесс упадёт посреди прохода,
-            // уже отправленное не уйдёт повторно.
+            // Сохраняем и фиксируем сразу: если процесс упадёт на следующем
+            // сообщении, уже отправленное не уйдёт повторно.
             await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
 
             if (result.Outcome == TelegramOutcome.Transient)
             {
@@ -133,6 +152,9 @@ public sealed partial class OutboxDispatcher(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Сообщение {Sequence} отклонено Telegram и больше не отправляется: {Error}")]
     private static partial void LogFailed(ILogger logger, long sequence, string? error);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Не удалось подготовить сообщение {Sequence}")]
+    private static partial void LogPreparationFailed(ILogger logger, long sequence, Exception error);
 }
 
 /// <summary>Фоновая отправка очереди. Работает только если задан токен бота.</summary>

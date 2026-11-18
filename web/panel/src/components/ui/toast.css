@@ -21,3 +21,9 @@
 .toast-success { background: #1c2b22; border-color: var(--moss); color: #cfe8d8; }
 .toast-error { background: #2b1c1c; border-color: var(--brick); color: #f0d3cb; }
 .toast-info { background: var(--surface-raised); color: var(--text); }
+
+/* Телефон: уведомления на всю ширину снизу, чтобы длинный текст не тёк за экран. */
+@media (max-width: 640px) {
+  .toast-stack { left: 14px; right: 14px; bottom: 14px; }
+  .toast { min-width: 0; max-width: none; }
+}

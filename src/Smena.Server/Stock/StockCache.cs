@@ -46,10 +46,12 @@ public sealed partial class StockCache(IStockSource source, TimeProvider time, I
                 return _snapshot;
             }
 
-            _lastAttempt = now;
             try
             {
                 var items = await source.LoadAsync(cancellationToken);
+                // Неудачная загрузка не должна съедать интервал: иначе после сбоя
+                // повтор раньше чем через 30 с вернёт те же неактуальные остатки.
+                _lastAttempt = now;
                 _snapshot = new StockSnapshot(items, time.GetUtcNow(), Error: null);
                 LogRefreshed(logger, items.Count);
             }

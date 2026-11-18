@@ -17,6 +17,8 @@ public enum ShiftProblemCode
     MinusExceedsPay,
     ShortageReasonRequired,
     NotEnoughPhotos,
+    SafeInsufficientForChange,
+    PhotoSessionGone,
 }
 
 /// <summary>Причина, по которой смену нельзя закрыть. Текст показывается администратору как есть.</summary>

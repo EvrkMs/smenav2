@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
@@ -8,7 +9,8 @@ using Smena.Server.Database;
 namespace Smena.Server.Cashier;
 
 /// <summary>
-/// Авторизация кассы: заголовок <c>Authorization: Bearer &lt;токен устройства&gt;</c>.
+/// Авторизация кассы: HttpOnly-cookie <c>smena_device</c> или (для прямых
+/// вызовов API) заголовок <c>Authorization: Bearer &lt;токен устройства&gt;</c>.
 /// </summary>
 internal sealed class DeviceAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
@@ -19,6 +21,7 @@ internal sealed class DeviceAuthenticationHandler(
 {
     public const string SchemeName = "Device";
     public const string CashierPolicy = "Cashier";
+    public const string CookieName = "smena_device";
 
     private const string Prefix = "Bearer ";
 
@@ -60,14 +63,16 @@ internal sealed class DeviceAuthenticationHandler(
         hash = [];
 
         var header = Request.Headers.Authorization;
-        if (header.Count != 1 || header[0] is not { } value)
+        if (header.Count == 1 && header[0] is { } value)
         {
-            return false;
+            var span = value.AsSpan();
+            return span.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
+                && Device.TryHashToken(span[Prefix.Length..].Trim(), out hash);
         }
 
-        var span = value.AsSpan();
-        return span.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
-            && Device.TryHashToken(span[Prefix.Length..].Trim(), out hash);
+        // Обычный путь кассы: токен живёт в HttpOnly-cookie и недоступен JS.
+        var cookie = Request.Cookies[CookieName];
+        return !string.IsNullOrEmpty(cookie) && Device.TryHashToken(cookie, out hash);
     }
 
     private sealed record DeviceIdentity(Guid Id, string Name);
@@ -107,9 +112,18 @@ internal static partial class CashierSetup
     public static async Task EnsureBootstrapDeviceAsync(this WebApplication app)
     {
         var token = app.Services.GetRequiredService<IOptions<CashierOptions>>().Value.BootstrapToken;
+        var generated = false;
         if (string.IsNullOrWhiteSpace(token))
         {
-            return;
+            // Как и пароль root: в репозитории нет готового токена, на локальной
+            // машине он генерируется один раз и выводится в консоль.
+            if (!app.Environment.IsDevelopment())
+            {
+                return;
+            }
+
+            token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            generated = true;
         }
 
         if (!Device.TryHashToken(token, out var hash))
@@ -131,9 +145,19 @@ internal static partial class CashierSetup
         await db.SaveChangesAsync();
 
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Smena.Cashier");
-        LogBootstrapDevice(logger);
+        if (generated)
+        {
+            LogGeneratedDevToken(logger, token);
+        }
+        else
+        {
+            LogBootstrapDevice(logger);
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Создано устройство кассы из Cashier:BootstrapToken")]
     private static partial void LogBootstrapDevice(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Создано устройство кассы с автогенерированным токеном разработки: {Token}. Задайте Cashier:BootstrapToken через переменные среды или user-secrets.")]
+    private static partial void LogGeneratedDevToken(ILogger logger, string token);
 }
