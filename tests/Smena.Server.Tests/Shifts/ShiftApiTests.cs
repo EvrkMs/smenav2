@@ -10,6 +10,7 @@ using Smena.Server.Accounting;
 using Smena.Server.Cashier;
 using Smena.Server.Database;
 using Smena.Server.Employees;
+using Smena.Server.Root;
 
 namespace Smena.Server.Tests.Shifts;
 
@@ -253,6 +254,38 @@ public sealed class ShiftApiTests(SmenaApp app) : IAsyncLifetime
         Assert.Equal(56800 + 7000, await BalanceAsync(SystemAccounts.Safe));
         Assert.Equal(1600 + 1400, await BalanceAsync(_ivanAccount));
         Assert.Equal(38000, await BalanceAsync(SystemAccounts.Revenue));   // недостача сейфа в выручку не попадает
+    }
+
+    [Fact]
+    public async Task Ebitda_reports_actual_revenue_and_offsets_both_shift_shortages()
+    {
+        using var cashier = app.CreateCashierClient();
+        using var root = await app.CreateRootClientAsync();
+        var (employee, account) = await CreateEmployeeAsync(1003, "Алексей", 300);
+        var shift = new ShiftInput
+        {
+            FactCash = 10500,
+            FactNonCash = 0,
+            SkladCash = 0,
+            SkladNonCash = 0,
+            LangameCash = 11000,
+            LangameNonCash = 0,
+            FactSafe = OpeningSafe - 200,
+            ShortageReason = "недостача кассы и сейфа",
+            Employees = [new(employee, 10, 700)],
+        };
+
+        using var closed = await CloseAsync(cashier, shift, Guid.CreateVersion7());
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+
+        var lines = await GetAsync<EbitdaLineResponse[]>(root,
+            "/api/root/reports/ebitda?from=2000-01-01T00:00:00Z&until=2100-01-01T00:00:00Z");
+        Assert.Equal(9500, Assert.Single(lines.Where(line => line.IsRevenue)).Amount);
+        Assert.Contains(lines, line => line.CategoryId == SystemCategories.ExpensePayroll.Id && line.Amount == 3000);
+        Assert.Contains(lines, line => line.CategoryId == SystemCategories.SafeShortage.Id && line.Amount == 200 && !line.CanExclude);
+        Assert.Contains(lines, line => line.CategoryId == SystemCategories.EmployeeShortage.Id && line.Amount == -700 && !line.CanExclude);
+        Assert.Equal(2500, lines.Where(line => !line.IsRevenue).Sum(line => line.Amount));
+        Assert.Equal(2300, await BalanceAsync(account));
     }
 
     [Fact]

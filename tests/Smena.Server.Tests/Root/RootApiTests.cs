@@ -264,7 +264,27 @@ public sealed class RootApiTests(SmenaApp app) : IAsyncLifetime
 
         using var noComment = await PostAsync(root, "/api/root/bank/expense", new SafeMoveRequest(rent.Id, 40000, null));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, noComment.StatusCode);
-        await OkAsync(root, "/api/root/bank/expense", new SafeMoveRequest(rent.Id, 40000, "аренда за ноябрь"));
+        var operationId = await OkAsync(root, "/api/root/bank/expense", new SafeMoveRequest(rent.Id, 40000, "аренда за ноябрь"));
+        using var internetCreated = await PostAsync(root, "/api/root/categories",
+            new CategoryCreateRequest(CategoryKind.BankExpense, "Интернет", "expense"));
+        var internet = await ReadAsync<RootCategoryResponse>(internetCreated);
+
+        var operationPath = $"/api/root/operations/{operationId}";
+        var operation = await GetAsync<OperationDetail>(root, operationPath);
+        var edit = Assert.IsType<ExpenseCategoryEdit>(operation.ExpenseCategory);
+        Assert.Equal(rent.Id, edit.CurrentCategoryId);
+        Assert.Contains(edit.Choices, choice => choice.Id == internet.Id);
+        Assert.DoesNotContain(edit.Choices, choice => choice.Id == SystemCategories.BankCashWithdrawal.Id);
+
+        using var changed = await root.PutAsync($"/api/root/expenses/{operationId}/category/{internet.Id}", null, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+        var updated = await GetAsync<OperationDetail>(root, operationPath);
+        Assert.Equal(internet.Id, updated.ExpenseCategory?.CurrentCategoryId);
+        Assert.Equal(operation.OccurredAt, updated.OccurredAt);
+        Assert.Equal(operation.Comment, updated.Comment);
+        var movement = Assert.Single(updated.Transactions);
+        Assert.Equal(40000, movement.Amount);
+        Assert.All(movement.Entries, entry => Assert.Equal("Интернет", entry.Category));
 
         Assert.Equal(-40000, await BalanceAsync(SystemAccounts.Bank));
         Assert.Equal(40000, await BalanceAsync(SystemAccounts.Expense));

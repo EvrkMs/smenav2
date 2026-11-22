@@ -89,7 +89,10 @@ export default function Operations() {
                 {data.map((o) => (
                   <tr key={o.id} className={`clickable ${o.isCancelled ? 'dimmed' : ''}`} onClick={() => setOpenId(o.id)}>
                     <td className="tabular">{formatDateTime(o.occurredAt)}</td>
-                    <td>{o.typeName}</td>
+                    <td><Button variant="ghost" className="btn-small" onClick={(event) => {
+                      event.stopPropagation();
+                      setOpenId(o.id);
+                    }}>{o.typeName}</Button></td>
                     <td>
                       {o.lines.length === 1 ? o.lines[0].note : `${o.lines.length} движений`}
                       {o.comment && <div className="muted">{o.comment}</div>}
@@ -127,7 +130,7 @@ export default function Operations() {
   );
 }
 
-function OperationDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+export function OperationDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const call = useCall();
   const toast = useToast();
   const { data } = useLoad(() => api.operation(id), [id]);
@@ -148,11 +151,16 @@ function OperationDrawer({ id, onClose, onChanged }: { id: string; onClose: () =
   return (
     <div className="detail-backdrop" onClick={onClose}>
       <div className="detail-drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="detail-drawer-header">
+          <h3>{data?.typeName ?? 'Подробности'}</h3>
+          <Button type="button" variant="ghost" className="detail-drawer-close" aria-label="Закрыть" onClick={onClose}>
+            <span aria-hidden="true">×</span>
+          </Button>
+        </div>
         {!data ? (
           <p className="muted">Загружаю…</p>
         ) : (
           <>
-            <h3>{data.typeName}</h3>
             <p className="muted">
               {formatDateTime(data.occurredAt)} · {data.actorName}
               {data.comment && ` · ${data.comment}`}
@@ -190,6 +198,9 @@ function OperationDrawer({ id, onClose, onChanged }: { id: string; onClose: () =
 
             {!data.cancelledAt && (
               <>
+                {data.expenseCategory && (
+                  <ExpenseCategoryEditor id={id} category={data.expenseCategory} onChanged={onChanged} />
+                )}
                 <p className="section-title">Отмена</p>
                 <TextField label="Причина отмены" value={reason} onChange={(e) => setReason(e.target.value)} />
                 <Button variant="danger" disabled={busy} onClick={cancel}>
@@ -201,6 +212,51 @@ function OperationDrawer({ id, onClose, onChanged }: { id: string; onClose: () =
         )}
       </div>
     </div>
+  );
+}
+
+function ExpenseCategoryEditor({ id, category, onChanged }: {
+  id: string;
+  category: NonNullable<OperationDetail['expenseCategory']>;
+  onChanged: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [categoryId, setCategoryId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const call = useCall();
+  const toast = useToast();
+  const choices = category.choices.filter((choice) => choice.id !== category.currentCategoryId);
+
+  const save = async () => {
+    setBusy(true);
+    const saved = await call(api.changeExpenseCategory(id, Number(categoryId)).then(() => true));
+    setBusy(false);
+    if (saved) {
+      toast('success', 'Категория изменена.');
+      onChanged();
+    }
+  };
+
+  if (choices.length === 0) return null;
+  return (
+    <>
+      <p className="section-title">Редактирование</p>
+      {editing ? (
+        <div className="row-actions">
+          <Select label="Новая категория" value={categoryId} disabled={busy} onChange={(event) => setCategoryId(event.target.value)}>
+            <option value="">Выберите категорию</option>
+            {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
+          </Select>
+          <Button disabled={busy || !categoryId} onClick={save}>Сохранить</Button>
+          <Button variant="ghost" disabled={busy} onClick={() => {
+            setCategoryId('');
+            setEditing(false);
+          }}>Закрыть</Button>
+        </div>
+      ) : (
+        <Button variant="ghost" onClick={() => setEditing(true)}>Изменить категорию</Button>
+      )}
+    </>
   );
 }
 

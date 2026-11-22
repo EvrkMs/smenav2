@@ -3,16 +3,29 @@ import { api, ApiError, setUnauthorizedHandler } from './api/client';
 import { Button, TextField } from './components/ui/primitives';
 import Overview from './pages/Overview';
 import Operations from './pages/Operations';
+import Shifts from './pages/Shifts';
 import Receipts from './pages/Receipts';
 import Employees from './pages/Employees';
 import Money from './pages/Money';
 import Categories from './pages/Categories';
 import Settings from './pages/Settings';
+import { CashFlow, Ebitda } from './pages/Reports';
+import Obligations from './pages/Obligations';
 import './App.css';
 
-const tabs = [
+const primaryTabs = [
   { key: 'overview', label: 'Обзор', component: Overview },
+  { key: 'shifts', label: 'Смены', component: Shifts },
   { key: 'operations', label: 'Операции', component: Operations },
+] as const;
+
+const reportTabs = [
+  { key: 'ebitda', label: 'EBITDA', component: Ebitda },
+  { key: 'cash-flow', label: 'ОДДС', component: CashFlow },
+] as const;
+
+const secondaryTabs = [
+  { key: 'obligations', label: 'Обязательства', component: Obligations },
   { key: 'receipts', label: 'Зачисления в банк', component: Receipts },
   { key: 'employees', label: 'Сотрудники', component: Employees },
   { key: 'money', label: 'Банк и остатки', component: Money },
@@ -20,6 +33,7 @@ const tabs = [
   { key: 'settings', label: 'Настройки', component: Settings },
 ] as const;
 
+const tabs = [...primaryTabs, ...reportTabs, ...secondaryTabs];
 type TabKey = (typeof tabs)[number]['key'];
 
 export default function App() {
@@ -89,6 +103,8 @@ function Login({ onLoggedIn }: { onLoggedIn: (username: string) => void }) {
 
 function Workspace({ user, onLoggedOut }: { user: string; onLoggedOut: () => void }) {
   const [active, setActive] = useState<TabKey>('overview');
+  const [reportsOpen, setReportsOpen] = useState(false);
+  const reportActive = reportTabs.some((tab) => tab.key === active);
 
   const logout = async () => {
     await api.logout().catch(() => undefined);
@@ -98,6 +114,12 @@ function Workspace({ user, onLoggedOut }: { user: string; onLoggedOut: () => voi
   // В отличие от кассы, вкладка создаётся заново при каждом открытии: в панели
   // важнее видеть свежие данные, чем сохранить недозаполненную форму.
   const Active = tabs.find((t) => t.key === active)!.component;
+  const renderTab = (tab: (typeof tabs)[number]) => (
+    <button key={tab.key} type="button" className={tab.key === active ? 'tab active' : 'tab'}
+      aria-current={tab.key === active ? 'page' : undefined} onClick={() => setActive(tab.key)}>
+      {tab.label}
+    </button>
+  );
 
   return (
     <div className="app-shell">
@@ -112,11 +134,17 @@ function Workspace({ user, onLoggedOut }: { user: string; onLoggedOut: () => voi
       </header>
       <div className="app-body">
         <nav className="tabs">
-          {tabs.map((t) => (
-            <button key={t.key} className={t.key === active ? 'tab active' : 'tab'} onClick={() => setActive(t.key)}>
-              {t.label}
+          {primaryTabs.map(renderTab)}
+          <div className="report-tabs">
+            <button type="button" className={reportActive && !reportsOpen ? 'tab report-tab active' : 'tab report-tab'}
+              aria-expanded={reportsOpen} aria-controls="report-tabs" onClick={() => setReportsOpen((open) => !open)}>
+              Сводки
             </button>
-          ))}
+            <div id="report-tabs" className="report-tab-items" hidden={!reportsOpen}>
+              {reportTabs.map(renderTab)}
+            </div>
+          </div>
+          {secondaryTabs.map(renderTab)}
         </nav>
         <main className="tab-content">
           <Active />

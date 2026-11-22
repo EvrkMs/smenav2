@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, type Receipt } from '../api/client';
 import { useCall, useLoad } from '../api/hooks';
-import { Button, Checkbox, NumberField, Panel } from '../components/ui/primitives';
+import { Button, Checkbox, NumberField, Panel, TextField } from '../components/ui/primitives';
 import { useConfirm } from '../components/ui/ConfirmDialog';
 import { useToast } from '../components/ui/Toast';
 import { formatDate, formatDateTime, formatMoney, parseIntSafe } from '../lib/format';
@@ -54,23 +54,26 @@ function ReceiptRow({ receipt, onChanged }: { receipt: Receipt; onChanged: () =>
   const toast = useToast();
   const confirm = useConfirm();
   const [amount, setAmount] = useState(String(receipt.expectedAmount ?? receipt.amount));
+  const [creditedDate, setCreditedDate] = useState('');
   const [busy, setBusy] = useState(false);
 
   const confirmReceipt = async () => {
     const value = parseIntSafe(amount, -1);
     if (value < 0 || amount === '') return toast('error', 'Введите зачисленную сумму.');
+    if (!creditedDate) return toast('error', 'Укажите дату зачисления по выписке.');
+    const creditedAt = new Date(`${creditedDate}T00:00:00`).toISOString();
 
     const fee = receipt.amount - value;
     const ok = await confirm({
       title: 'Подтверждение зачисления',
       message:
-        `Отправлено ${formatMoney(receipt.amount)} ₽, зачислено ${formatMoney(value)} ₽.` +
+        `Зачислено ${formatMoney(value)} ₽ · ${formatDate(creditedAt)}. Отправлено ${formatMoney(receipt.amount)} ₽.` +
         (fee > 0 ? `\nКомиссия ${formatMoney(fee)} ₽ уйдёт в расходы.` : '\nБез комиссии.'),
     });
     if (!ok) return;
 
     setBusy(true);
-    const result = await call(api.confirmReceipt(receipt.id, value));
+    const result = await call(api.confirmReceipt(receipt.id, value, creditedAt));
     setBusy(false);
     if (result) {
       toast('success', result.fee > 0 ? `Зачислено. Комиссия ${formatMoney(result.fee)} ₽.` : 'Зачислено без комиссии.');
@@ -109,9 +112,11 @@ function ReceiptRow({ receipt, onChanged }: { receipt: Receipt; onChanged: () =>
       <td>
         {receipt.confirmedAt ? (
           <div className="row-actions">
-            <span className="tabular">
-              {formatMoney(receipt.confirmedAmount ?? 0)} ₽ · {formatDate(receipt.confirmedAt)}
-            </span>
+            <div className="tabular">
+              {formatMoney(receipt.confirmedAmount ?? 0)} ₽
+              <div>Зачислено: {formatDate(receipt.creditedAt)}</div>
+              <div className="muted">Подтверждено: {formatDate(receipt.confirmedAt)}</div>
+            </div>
             <Button variant="ghost" className="btn-small" disabled={busy} onClick={unconfirm}>
               Отменить
             </Button>
@@ -121,6 +126,13 @@ function ReceiptRow({ receipt, onChanged }: { receipt: Receipt; onChanged: () =>
             <div style={{ width: 120 }}>
               <NumberField value={amount} maxDigits={8} onValueChange={setAmount} aria-label="Зачислено, ₽" />
             </div>
+            <TextField
+              label="Дата по выписке"
+              type="date"
+              value={creditedDate}
+              max={new Intl.DateTimeFormat('sv-SE').format(new Date())}
+              onChange={(event) => setCreditedDate(event.target.value)}
+            />
             <Button className="btn-small" disabled={busy} onClick={confirmReceipt}>
               Зачислено
             </Button>

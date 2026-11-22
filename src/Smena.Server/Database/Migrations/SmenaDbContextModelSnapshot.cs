@@ -999,6 +999,10 @@ namespace Smena.Server.Database.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("confirmed_at");
 
+                    b.Property<DateTimeOffset?>("CreditedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("credited_at");
+
                     b.Property<string>("ConfirmedBy")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
@@ -1495,6 +1499,10 @@ namespace Smena.Server.Database.Migrations
                     b.Property<int>("CashFloat")
                         .HasColumnType("integer")
                         .HasColumnName("cash_float");
+
+                    b.Property<string>("ObligationsPlan")
+                        .HasColumnType("text")
+                        .HasColumnName("obligations_plan");
 
                     b.Property<int>("MaxEmployeesPerShift")
                         .HasColumnType("integer")

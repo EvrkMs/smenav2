@@ -18,14 +18,14 @@ public sealed class StartupTests(SmenaApp app)
     }
 
     [Fact]
-    public async Task Root_address_leads_to_the_cashier_ui()
+    public async Task Root_address_leads_to_the_panel_ui()
     {
         using var client = app.CreateClient(new() { AllowAutoRedirect = false });
 
         using var response = await client.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.Equal("/cashier/", response.Headers.Location?.OriginalString);
+        Assert.Equal("/panel", response.Headers.Location?.OriginalString);
     }
 
     [Fact]

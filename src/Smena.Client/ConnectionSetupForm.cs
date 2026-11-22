@@ -3,7 +3,7 @@ namespace Smena.Client;
 /// <summary>Окно первого запуска: адрес сервера и токен устройства, который выдал root.</summary>
 internal sealed class ConnectionSetupForm : Form
 {
-    private readonly TextBox _serverUrl = new() { Dock = DockStyle.Top, PlaceholderText = "http://192.168.1.10:5080" };
+    private readonly TextBox _serverUrl = new() { Dock = DockStyle.Top };
     private readonly TextBox _token = new() { Dock = DockStyle.Top, UseSystemPasswordChar = true };
     private readonly Label _error = new() { Dock = DockStyle.Top, ForeColor = Color.Firebrick, AutoSize = true };
 
@@ -21,10 +21,8 @@ internal sealed class ConnectionSetupForm : Form
         save.Click += (_, _) => TrySave();
         AcceptButton = save;
 
-        if (current is not null)
-        {
-            _serverUrl.Text = current.ServerUrl.ToString();
-        }
+        _serverUrl.Text = current?.ServerUrl.ToString() ?? "https://shelly.ava-kk.ru";
+        Shown += (_, _) => _token.Focus();
 
         // Элементы с Dock = Top укладываются в обратном порядке добавления.
         Controls.Add(_error);

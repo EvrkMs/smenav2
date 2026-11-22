@@ -8,6 +8,8 @@ using Smena.Server.Banking;
 using Smena.Server.Cashier;
 using Smena.Server.Database;
 using Smena.Server.Photos;
+using Smena.Server.Notifications;
+using Microsoft.Extensions.Options;
 
 namespace Smena.Server.Root;
 
@@ -20,6 +22,12 @@ internal static class RootMoneyEndpoints
     public static void MapRootMoneyApi(this RouteGroupBuilder api)
     {
         api.MapGet("/operations", GetOperationsAsync);
+        api.MapGet("/shifts", GetShiftsAsync);
+        api.MapPost("/shifts/{id:guid}/telegram/retry", RetryShiftTelegramAsync);
+        api.MapGet("/reports/expenses", GetExpensesAsync);
+        api.MapGet("/reports/ebitda", GetEbitdaAsync);
+        api.MapPut("/expenses/{id:guid}/category/{categoryId:int}", ChangeExpenseCategoryAsync);
+        api.MapGet("/reports/cash-flow", GetCashFlowAsync);
         api.MapGet("/operations/{id:guid}", GetOperationAsync);
         api.MapPost("/operations/{id:guid}/cancel", CancelOperationAsync);
         api.MapGet("/photos/{id:guid}", GetPhotoAsync);
@@ -47,7 +55,342 @@ internal static class RootMoneyEndpoints
         api.MapPut("/categories/{id:int}", UpdateCategoryAsync);
     }
 
+    private static async Task<IResult> GetEbitdaAsync(
+        [FromQuery(Name = "from")] DateTimeOffset start, DateTimeOffset until, SmenaDbContext db, CancellationToken cancellationToken)
+    {
+        start = start.ToUniversalTime();
+        until = until.ToUniversalTime();
+        var cashWithheldId = SystemCategories.RevenueShortageWithheld.Id;
+        var safeShortageId = SystemCategories.SafeShortage.Id;
+        var employeeShortageId = SystemCategories.EmployeeShortage.Id;
+
+        // В EBITDA выручка остаётся фактической. Зачёт недостачи уменьшает расходы,
+        // а деньги, выбывшие из сейфа, входят отдельной строкой.
+        var totals = await db.AccountMovements
+            .Where(row => !row.IsCancelled && row.OccurredAt >= start && row.OccurredAt < until
+                && (row.AccountKind == AccountKind.Revenue && row.CategoryId != cashWithheldId
+                    || row.AccountKind == AccountKind.Expense
+                    || row.OperationType == OperationType.ShiftClose
+                        && (row.AccountKind == AccountKind.Safe && row.CategoryId == safeShortageId
+                            || row.AccountKind == AccountKind.Employee && row.CategoryId == employeeShortageId)))
+            .GroupBy(static row => new { row.AccountKind, row.CategoryId })
+            .Select(static group => new
+            {
+                group.Key.CategoryId,
+                group.Key.AccountKind,
+                Amount = group.Sum(row => (long)row.SignedAmount),
+            })
+            .ToListAsync(cancellationToken);
+        var categoryIds = totals.Select(static row => row.CategoryId).OfType<int>().ToArray();
+        var names = await db.Categories.Where(category => categoryIds.Contains(category.Id))
+            .ToDictionaryAsync(static category => category.Id, static category => category.Name, cancellationToken);
+
+        var report = totals.Select(row => row.AccountKind switch
+        {
+            AccountKind.Safe => new EbitdaLineResponse(row.CategoryId, "Недостача сейфа", false, -row.Amount, false),
+            AccountKind.Employee => new EbitdaLineResponse(row.CategoryId, "Зачёт недостач из зарплаты", false, row.Amount, false),
+            _ => new EbitdaLineResponse(
+                row.CategoryId,
+                row.CategoryId is { } id ? names.GetValueOrDefault(id) : null,
+                row.AccountKind == AccountKind.Revenue,
+                row.Amount,
+                row.AccountKind == AccountKind.Expense && row.CategoryId is not null),
+        }).ToArray();
+
+        return TypedResults.Ok(report);
+    }
+
+    private static async Task<IResult> GetExpensesAsync(
+        [FromQuery(Name = "from")] DateTimeOffset start, DateTimeOffset until, SmenaDbContext db, CancellationToken cancellationToken)
+    {
+        start = start.ToUniversalTime();
+        until = until.ToUniversalTime();
+        var rows = await (
+            from movement in db.AccountMovements
+            where !movement.IsCancelled
+                && movement.OccurredAt >= start && movement.OccurredAt < until
+                && ((movement.AccountKind == AccountKind.Safe || movement.AccountKind == AccountKind.Bank)
+                    && movement.OperationType == OperationType.Payout && movement.SignedAmount < 0
+                    || movement.AccountKind == AccountKind.Expense && db.AccountMovements.Any(cash =>
+                        cash.TransactionId == movement.TransactionId && cash.SignedAmount < 0
+                        && (cash.AccountKind == AccountKind.Safe || cash.AccountKind == AccountKind.Bank)))
+            orderby movement.OccurredAt descending, movement.EntryId descending
+            select new
+            {
+                movement.OperationId,
+                movement.EntryId,
+                movement.OccurredAt,
+                movement.Note,
+                movement.Comment,
+                Amount = movement.OperationType == OperationType.Payout ? -movement.SignedAmount : movement.SignedAmount,
+                Source = movement.OperationType == OperationType.SafeExpense ? "SafeExpense"
+                    : movement.OperationType == OperationType.BankExpense ? "BankExpense" : null,
+                Category = db.Categories.Where(category => category.Id == movement.CategoryId)
+                    .Select(static category => category.Name).FirstOrDefault(),
+            }).ToListAsync(cancellationToken);
+
+        return TypedResults.Ok(rows);
+    }
+
+    private static async Task<IResult> ChangeExpenseCategoryAsync(
+        Guid id, int categoryId, SmenaDbContext db, Ledger ledger, CancellationToken cancellationToken)
+    {
+        await using var transaction = await ledger.BeginAsync(cancellationToken);
+        var operation = await db.Operations.Include(static item => item.Transactions)
+            .ThenInclude(static item => item.Entries)
+            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+
+        if (operation is null)
+        {
+            return TypedResults.NotFound();
+        }
+
+        if (FindEditableExpense(operation) is not { } edit)
+        {
+            return RootEndpoints.Rejected("Изменить категорию можно только у действующего расхода из сейфа или банка.");
+        }
+
+        var category = await EditableExpenseCategories(db, edit.Kind)
+            .SingleOrDefaultAsync(item => item.Id == categoryId, cancellationToken);
+        if (category?.CounterCategoryId is not { } expenseCategoryId)
+        {
+            return RootEndpoints.Rejected("Выберите действующую категорию расхода для этого счёта.");
+        }
+
+        edit.Source.ChangeCategory(category.Id);
+        edit.Expense.ChangeCategory(expenseCategoryId);
+        edit.Movement.RenameNote(category.Name);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return TypedResults.NoContent();
+    }
+
+    private static (LedgerTransaction Movement, LedgerEntry Source, LedgerEntry Expense, CategoryKind Kind)?
+        FindEditableExpense(Operation operation)
+    {
+        if (operation.IsCancelled || operation.Type is not (OperationType.SafeExpense or OperationType.BankExpense)
+            || operation.Transactions is not [var movement])
+        {
+            return null;
+        }
+
+        var fromSafe = operation.Type == OperationType.SafeExpense;
+        var sourceAccountId = fromSafe ? SystemAccounts.Safe.Id : SystemAccounts.Bank.Id;
+        var source = movement.Entries.SingleOrDefault(entry => entry.AccountId == sourceAccountId);
+        var expense = movement.Entries.SingleOrDefault(entry => entry.AccountId == SystemAccounts.Expense.Id);
+        return source is null || expense is null ? null
+            : (movement, source, expense, fromSafe ? CategoryKind.SafeExpense : CategoryKind.BankExpense);
+    }
+
+    private static IQueryable<Category> EditableExpenseCategories(SmenaDbContext db, CategoryKind kind) =>
+        db.Categories.AsNoTracking().Where(category => category.Kind == kind && !category.IsArchived
+            && category.CounterAccountId == SystemAccounts.Expense.Id
+            && db.Categories.Any(counter => counter.Id == category.CounterCategoryId
+                && counter.Kind == CategoryKind.Expense && !counter.IsArchived));
+
+    private static async Task<IResult> GetCashFlowAsync(
+        [FromQuery(Name = "from")] DateTimeOffset? from, DateTimeOffset? until,
+        DateOnly? fromDay, DateOnly? throughDay, SmenaDbContext db, CancellationToken cancellationToken)
+    {
+        await using var snapshot = await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.RepeatableRead, cancellationToken);
+        var settings = await db.ClubSettings.AsNoTracking().SingleAsync(cancellationToken);
+        var zone = settings.GetTimeZone();
+        if (fromDay is { } first && throughDay is { } last && first <= last && last < DateOnly.MaxValue)
+        {
+            from = TimeZoneInfo.ConvertTimeToUtc(first.ToDateTime(TimeOnly.MinValue), zone);
+            until = TimeZoneInfo.ConvertTimeToUtc(last.AddDays(1).ToDateTime(TimeOnly.MinValue), zone);
+        }
+
+        if (from is not { } start || until is not { } end || start >= end)
+        {
+            return TypedResults.BadRequest();
+        }
+
+        start = start.ToUniversalTime();
+        end = end.ToUniversalTime();
+        var movements =
+            from movement in db.AccountMovements
+            where (movement.AccountKind == AccountKind.Safe || movement.AccountKind == AccountKind.Bank)
+                && !movement.IsCancelled
+            join receipt in db.BankReceipts
+                on (movement.AccountKind == AccountKind.Bank ? (Guid?)movement.TransactionId : null)
+                equals (Guid?)receipt.TransactionId into receipts
+            from receipt in receipts.DefaultIfEmpty()
+            where receipt == null || receipt.ConfirmedAt != null
+            let occurredAt = receipt.CreditedAt ?? receipt.ConfirmedAt ?? movement.OccurredAt
+            select new
+            {
+                OccurredAt = occurredAt,
+                movement.OperationId,
+                movement.OperationType,
+                movement.AccountKind,
+                movement.CategoryId,
+                movement.SignedAmount,
+                movement.Note,
+                movement.Comment,
+                IsTransfer = db.AccountMovements.Any(other => other.TransactionId == movement.TransactionId
+                    && other.AccountKind != movement.AccountKind
+                    && (other.AccountKind == AccountKind.Safe || other.AccountKind == AccountKind.Bank)),
+                IsRevenue = db.AccountMovements.Any(other => other.TransactionId == movement.TransactionId
+                    && other.AccountKind == AccountKind.Revenue),
+                IsExpense = movement.OperationType == OperationType.Payout
+                    || db.AccountMovements.Any(other => other.TransactionId == movement.TransactionId
+                        && other.AccountKind == AccountKind.Expense),
+            };
+
+        var opening = await movements.Where(row => row.OccurredAt < start
+                || row.OperationType == OperationType.Opening && row.OccurredAt < end)
+            .GroupBy(static row => row.AccountKind)
+            .Select(static group => new { Account = group.Key, Balance = group.Sum(row => (long)row.SignedAmount) })
+            .ToDictionaryAsync(static row => row.Account, static row => row.Balance, cancellationToken);
+        var lines = await movements.Where(row => row.OccurredAt >= start && row.OccurredAt < end
+                && row.OperationType != OperationType.Opening)
+            .ToListAsync(cancellationToken);
+        var inTransit = await (
+            from receipt in db.BankReceipts
+            join movement in db.AccountMovements on receipt.TransactionId equals movement.TransactionId
+            where movement.AccountKind == AccountKind.Bank && !movement.IsCancelled && movement.OccurredAt < end
+                && (receipt.ConfirmedAt == null || (receipt.CreditedAt ?? receipt.ConfirmedAt) >= end)
+            orderby movement.OccurredAt descending, movement.EntryId descending
+            select new
+            {
+                movement.OperationId,
+                movement.OccurredAt,
+                Amount = movement.SignedAmount,
+                movement.Note,
+                movement.Comment,
+            }).ToListAsync(cancellationToken);
+        var typeNames = await TypeNamesAsync(db, cancellationToken);
+        await snapshot.CommitAsync(cancellationToken);
+
+        var safe = opening.GetValueOrDefault(AccountKind.Safe);
+        var bank = opening.GetValueOrDefault(AccountKind.Bank);
+        var entries = (
+            from line in lines
+            group line by new { line.OccurredAt, line.OperationId, line.OperationType, line.Comment } into operation
+            orderby operation.Key.OccurredAt, operation.Key.OperationId
+            select new
+            {
+                operation.Key.OperationId,
+                operation.Key.OccurredAt,
+                Name = typeNames[operation.Key.OperationType],
+                Revenue = operation.Where(static line => line.IsRevenue).Sum(static line => (long)line.SignedAmount),
+                Expenses = operation.Where(static line => line.IsExpense).Sum(static line => -(long)line.SignedAmount),
+                OtherChange = operation.Where(static line => !line.IsRevenue && !line.IsExpense && !line.IsTransfer)
+                    .Sum(static line => (long)line.SignedAmount),
+                operation.Key.Comment,
+                Notes = operation.Select(static line => line.Note).Where(static note => !string.IsNullOrWhiteSpace(note))
+                    .Distinct().Order().ToArray(),
+                SafeChange = operation.Where(static line => line.AccountKind == AccountKind.Safe).Sum(static line => (long)line.SignedAmount),
+                BankChange = operation.Where(static line => line.AccountKind == AccountKind.Bank).Sum(static line => (long)line.SignedAmount),
+            }).ToArray();
+
+        var detail = lines.OrderByDescending(static row => row.OccurredAt)
+            .ThenByDescending(static row => row.OperationId)
+            .Select(row => new
+            {
+                row.OperationId,
+                row.OccurredAt,
+                IsSafe = row.AccountKind == AccountKind.Safe,
+                Amount = row.SignedAmount,
+                Group = row.IsTransfer ? "transfer"
+                    : row.CategoryId == SystemCategories.BankFee.Id ? "fee"
+                    : row.CategoryId == SystemCategories.SafeShortage.Id ? "shortage"
+                    : row.SignedAmount > 0 ? "income" : "expense",
+                Note = row.Note ?? typeNames[row.OperationType],
+                row.Comment,
+            }).ToArray();
+
+        return TypedResults.Ok(new
+        {
+            OpeningSafe = safe,
+            OpeningBank = bank,
+            Entries = entries,
+            Movements = detail,
+            InTransit = inTransit,
+            settings.TimeZoneId,
+        });
+    }
+
     // ---- Операции ----
+
+    private sealed record ShiftListItem(
+        Guid OperationId, DateTimeOffset ClosedAt, int Revenue, int CashFloat,
+        int SkladRevenue, int LangameRevenue, int CashDiscrepancy, int SafeDiscrepancy, bool IsCancelled);
+
+    private static async Task<IResult> GetShiftsAsync(int? offset, SmenaDbContext db, CancellationToken cancellationToken)
+    {
+        var shifts = await (
+            from shift in db.Shifts
+            join operation in db.Operations on shift.OperationId equals operation.Id
+            orderby shift.ClosedAt descending, shift.Id descending
+            select new ShiftListItem(
+                operation.Id,
+                shift.ClosedAt,
+                shift.FactCash - shift.CashFloat + shift.FactNonCash,
+                shift.CashFloat,
+                shift.SkladCash + shift.SkladNonCash,
+                shift.LangameCash + shift.LangameNonCash,
+                shift.CashDiscrepancy,
+                shift.SafeDiscrepancy,
+                operation.CancelledAt != null))
+            .Skip(Math.Max(0, offset ?? 0))
+            .Take(DefaultListSize + 1)
+            .ToListAsync(cancellationToken);
+
+        var page = shifts.Take(DefaultListSize).ToArray();
+        var ids = page.Select(static shift => shift.OperationId).ToArray();
+        var messages = await ShiftReportMessages(db)
+            .Where(message => message.OperationId.HasValue && ids.Contains(message.OperationId.Value))
+            .OrderBy(static message => message.Sequence)
+            .Select(static message => new { message.OperationId, message.Status, message.LastError })
+            .ToListAsync(cancellationToken);
+        var byShift = messages.ToLookup(static message => message.OperationId);
+        return TypedResults.Ok(new
+        {
+            items = page.Select(shift => new
+            {
+                shift.OperationId, shift.ClosedAt, shift.Revenue, shift.CashFloat, shift.SkladRevenue,
+                shift.LangameRevenue, shift.CashDiscrepancy, shift.SafeDiscrepancy, shift.IsCancelled,
+                telegram = byShift[shift.OperationId].Select(static message => new
+                {
+                    status = message.Status.ToString(),
+                    error = message.LastError,
+                }),
+            }),
+            hasMore = shifts.Count > DefaultListSize,
+        });
+    }
+
+    private static IQueryable<OutboxMessage> ShiftReportMessages(SmenaDbContext db) =>
+        db.OutboxMessages.Where(static message => message.ReplyToSequence == null
+            && (message.PhotosShiftId != null || message.Text.Contains("== программные данные ==")));
+
+    private static async Task<IResult> RetryShiftTelegramAsync(
+        Guid id, SmenaDbContext db, IOptions<TelegramOptions> options, TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (!options.Value.IsConfigured)
+        {
+            return RootEndpoints.Rejected("На сервере не настроен токен Telegram.");
+        }
+
+        var now = time.GetUtcNow();
+        var updated = await ShiftReportMessages(db)
+            .Where(message => message.OperationId == id
+                && db.Shifts.Any(shift => shift.OperationId == id)
+                && db.Operations.Any(operation => operation.Id == id && operation.CancelledAt == null)
+                && (message.Status == OutboxStatus.Failed
+                    || (message.Status == OutboxStatus.Pending && message.NextAttemptAt > now
+                        && message.LastError != null && !message.LastError.StartsWith("Telegram 429:"))))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(message => message.Status, OutboxStatus.Pending)
+                .SetProperty(message => message.NextAttemptAt, now)
+                .SetProperty(message => message.LastError, (string?)null), cancellationToken);
+
+        return TypedResults.Ok(new { queued = updated });
+    }
 
     private static async Task<IResult> GetOperationsAsync(
         OperationType? type,
@@ -128,6 +471,15 @@ internal static class RootMoneyEndpoints
             .ToArray();
 
         var typeNames = await TypeNamesAsync(db, cancellationToken);
+        ExpenseCategoryEdit? expenseCategory = null;
+        if (FindEditableExpense(operation) is { } edit)
+        {
+            var choices = await EditableExpenseCategories(db, edit.Kind)
+                .OrderBy(static category => category.Name)
+                .Select(static category => new ExpenseCategoryChoice(category.Id, category.Name))
+                .ToListAsync(cancellationToken);
+            expenseCategory = new ExpenseCategoryEdit(edit.Source.CategoryId, choices);
+        }
 
         return TypedResults.Ok(new OperationDetail(
             operation.Id,
@@ -140,7 +492,8 @@ internal static class RootMoneyEndpoints
             operation.CancelledBy,
             operation.CancelReason,
             transactions,
-            await LoadShiftAsync(db, operation.Id, cancellationToken)));
+            await LoadShiftAsync(db, operation.Id, cancellationToken),
+            expenseCategory));
     }
 
     private static async Task<ShiftDetail?> LoadShiftAsync(SmenaDbContext db, Guid operationId, CancellationToken cancellationToken)
@@ -328,6 +681,7 @@ internal static class RootMoneyEndpoints
             row.receipt.ExpectedAt,
             row.receipt.ExpectedAmount,
             row.receipt.ConfirmedAt,
+            row.receipt.CreditedAt,
             row.receipt.ConfirmedAmount,
             IsDue: !row.receipt.IsConfirmed && (row.receipt.ExpectedAt is not { } expectedAt || expectedAt <= now))));
     }
@@ -339,7 +693,8 @@ internal static class RootMoneyEndpoints
         BankReceiptService receipts,
         CancellationToken cancellationToken)
     {
-        var confirmation = await receipts.ConfirmAsync(id, request.Amount, RootEndpoints.RootActor(user), cancellationToken);
+        var confirmation = await receipts.ConfirmAsync(
+            id, request.Amount, RootEndpoints.RootActor(user), request.CreditedAt, cancellationToken);
         return confirmation.IsConfirmed
             ? TypedResults.Ok(new ReceiptConfirmResponse(confirmation.Fee))
             : RootEndpoints.Rejected(confirmation.Error!);

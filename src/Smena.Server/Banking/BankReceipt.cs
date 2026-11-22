@@ -72,6 +72,8 @@ public sealed class BankReceipt
 
     public DateTimeOffset? ConfirmedAt { get; private set; }
 
+    public DateTimeOffset? CreditedAt { get; private set; }
+
     /// <summary>Сколько реально пришло — вводит root.</summary>
     public int? ConfirmedAmount { get; private set; }
 
@@ -93,9 +95,10 @@ public sealed class BankReceipt
         ExpectedAmount = BankReceiptMath.ExpectedAmount(transaction.Amount, channel.FeePercent),
     };
 
-    internal void Confirm(DateTimeOffset at, string by, int amount, Guid? feeTransactionId)
+    internal void Confirm(DateTimeOffset at, DateTimeOffset creditedAt, string by, int amount, Guid? feeTransactionId)
     {
         ConfirmedAt = at.ToUniversalTime();
+        CreditedAt = creditedAt.ToUniversalTime();
         ConfirmedBy = by;
         ConfirmedAmount = amount;
         FeeTransactionId = feeTransactionId;
@@ -105,6 +108,7 @@ public sealed class BankReceipt
     internal void Unconfirm()
     {
         ConfirmedAt = null;
+        CreditedAt = null;
         ConfirmedBy = null;
         ConfirmedAmount = null;
         FeeTransactionId = null;

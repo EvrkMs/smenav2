@@ -33,6 +33,8 @@ public sealed class ClubSettings
     /// </summary>
     public string TimeZoneId { get; set; } = "Europe/Moscow";
 
+    public string? ObligationsPlan { get; set; }
+
     // ---- Telegram. Всё необязательно: не задан чат — сообщения этого вида не создаются. ----
 
     /// <summary>Чат администраторов: отчёты, сейф, расходы (у каждого своя тема).</summary>

@@ -72,10 +72,18 @@ public sealed class BankReceiptService(SmenaDbContext db, Ledger ledger, TimePro
     /// с отправленным проводится одной транзакцией расхода на комиссию; повторной
     /// транзакции «зачисление» нет.
     /// </summary>
+    public Task<BankReceiptConfirmation> ConfirmAsync(
+        Guid receiptId,
+        int confirmedAmount,
+        Actor actor,
+        CancellationToken cancellationToken) =>
+        ConfirmAsync(receiptId, confirmedAmount, actor, creditedAt: null, cancellationToken);
+
     public async Task<BankReceiptConfirmation> ConfirmAsync(
         Guid receiptId,
         int confirmedAmount,
         Actor actor,
+        DateTimeOffset? creditedAt,
         CancellationToken cancellationToken)
     {
         await using var transaction = await ledger.BeginAsync(cancellationToken);
@@ -109,6 +117,12 @@ public sealed class BankReceiptService(SmenaDbContext db, Ledger ledger, TimePro
         }
 
         var now = time.GetUtcNow();
+        var credited = creditedAt?.ToUniversalTime() ?? now;
+        if (credited > now)
+        {
+            return BankReceiptConfirmation.Rejected("Дата зачисления не может быть в будущем.");
+        }
+
         var fee = sent.Amount - confirmedAmount;
         Guid? feeTransactionId = null;
 
@@ -116,7 +130,7 @@ public sealed class BankReceiptService(SmenaDbContext db, Ledger ledger, TimePro
         {
             var feeOperation = ledger.Post(new OperationDraft(
                 OperationType.BankReceipt,
-                now,
+                credited,
                 actor,
                 [
                     TransactionDraft.Create(
@@ -128,7 +142,7 @@ public sealed class BankReceiptService(SmenaDbContext db, Ledger ledger, TimePro
             feeTransactionId = feeOperation.Transactions[0].Id;
         }
 
-        receipt.Confirm(now, actor.Name, confirmedAmount, feeTransactionId);
+        receipt.Confirm(now, credited, actor.Name, confirmedAmount, feeTransactionId);
 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

@@ -117,6 +117,10 @@ export interface OperationDetail {
   cancelledAt: string | null;
   cancelledBy: string | null;
   cancelReason: string | null;
+  expenseCategory: {
+    currentCategoryId: number | null;
+    choices: { id: number; name: string }[];
+  } | null;
   transactions: {
     amount: number;
     note: string | null;
@@ -151,11 +155,56 @@ export interface Receipt {
   expectedAt: string | null;
   expectedAmount: number | null;
   confirmedAt: string | null;
+  creditedAt: string | null;
   confirmedAmount: number | null;
   isDue: boolean;
 }
 
 export type CategoryKind = 'SafeIncome' | 'SafeExpense' | 'BankIncome' | 'BankExpense' | 'Revenue' | 'Expense' | 'Employee';
+
+export interface PlannedObligation {
+  id: string;
+  name: string;
+  amount: number;
+  dueDate: string;
+  monthly: boolean;
+}
+
+export interface ObligationsPlan {
+  revision: string;
+  payrollAmount: number;
+  payrollDays: number[];
+  items: PlannedObligation[];
+}
+
+export interface ObligationsReport {
+  plan: ObligationsPlan;
+  today: string;
+  payrollDebt: number;
+  payrollPaid: number;
+  payrollOffset: number;
+}
+
+export interface CashFlowLine {
+  operationId: string;
+  occurredAt: string;
+  amount: number;
+  note: string | null;
+  comment: string;
+}
+
+export interface CashFlowMovement extends CashFlowLine {
+  isSafe: boolean;
+  group: 'income' | 'expense' | 'transfer' | 'fee' | 'shortage';
+}
+
+export interface CashFlowReport {
+  openingSafe: number;
+  openingBank: number;
+  movements: CashFlowMovement[];
+  inTransit: CashFlowLine[];
+  timeZoneId: string;
+}
 
 export interface Category {
   id: number;
@@ -219,6 +268,35 @@ export const api = {
     if (filter.take !== undefined) query.set('take', String(filter.take));
     return get<OperationListItem[]>(`/operations?${query}`);
   },
+  obligations: () => get<ObligationsReport>('/obligations'),
+  saveObligations: (plan: ObligationsPlan) => put<ObligationsPlan>('/obligations', plan),
+  cashFlow: (fromDay: string, throughDay: string) =>
+    get<CashFlowReport>(`/reports/cash-flow?${new URLSearchParams({ fromDay, throughDay })}`),
+  changeExpenseCategory: (id: string, categoryId: number) =>
+    put<void>(`/expenses/${id}/category/${categoryId}`, {}),
+  ebitda: (period: URLSearchParams) => get<{
+    categoryId: number | null;
+    category: string | null;
+    isRevenue: boolean;
+    amount: number;
+    canExclude: boolean;
+  }[]>(`/reports/ebitda?${period}`),
+  retryShiftTelegram: (id: string) => post<{ queued: number }>(`/shifts/${id}/telegram/retry`),
+  shifts: (offset: number) => get<{
+    items: {
+      operationId: string;
+      closedAt: string;
+      telegram: { status: 'Pending' | 'Sent' | 'Failed'; error: string | null }[];
+      revenue: number;
+      cashFloat: number;
+      skladRevenue: number;
+      langameRevenue: number;
+      cashDiscrepancy: number;
+      safeDiscrepancy: number;
+      isCancelled: boolean;
+    }[];
+    hasMore: boolean;
+  }>(`/shifts?offset=${offset}`),
   operation: (id: string) => get<OperationDetail>(`/operations/${id}`),
   cancelOperation: (id: string, reason: string) => post<void>(`/operations/${id}/cancel`, { reason }),
 
@@ -240,7 +318,8 @@ export const api = {
     post<{ operationId: string }>(`/bank/${direction}`, body, key),
 
   receipts: (pending: boolean) => get<Receipt[]>(`/bank/receipts${pending ? '?pending=true' : ''}`),
-  confirmReceipt: (id: string, amount: number) => post<{ fee: number }>(`/bank/receipts/${id}/confirm`, { amount }),
+  confirmReceipt: (id: string, amount: number, creditedAt: string) =>
+    post<{ fee: number }>(`/bank/receipts/${id}/confirm`, { amount, creditedAt }),
   unconfirmReceipt: (id: string) => post<void>(`/bank/receipts/${id}/unconfirm`),
 
   categories: () => get<Category[]>('/categories'),

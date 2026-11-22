@@ -103,6 +103,8 @@ public sealed class LedgerTransaction
 
     public string? Note { get; private set; }
 
+    internal void RenameNote(string note) => Note = note;
+
     public IReadOnlyList<LedgerEntry> Entries => _entries;
 
     internal static LedgerTransaction FromDraft(TransactionDraft draft, short position)
@@ -141,6 +143,8 @@ public sealed class LedgerEntry
     public Direction Direction { get; private set; }
 
     public int? CategoryId { get; private set; }
+
+    internal void ChangeCategory(int categoryId) => CategoryId = categoryId;
 
     internal static LedgerEntry FromLeg(in Leg leg) => new()
     {

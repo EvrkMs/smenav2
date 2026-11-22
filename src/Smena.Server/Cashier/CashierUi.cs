@@ -11,7 +11,7 @@ internal static class CashierUi
 {
     public static IEndpointRouteBuilder MapCashierUi(this IEndpointRouteBuilder routes)
     {
-        routes.MapGet("/", static () => Results.Redirect("/cashier/"));
+        routes.MapGet("/", static () => Results.Redirect("/panel"));
 
         MapApp(routes, "cashier");
         MapApp(routes, "panel");

@@ -45,6 +45,7 @@ internal static class RootEndpoints
         api.MapPut("/settings", UpdateSettingsAsync);
 
         api.MapRootMoneyApi();
+        api.MapObligationsApi();
         return routes;
     }
 

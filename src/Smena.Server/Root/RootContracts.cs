@@ -48,6 +48,8 @@ public sealed record EmployeeUpdateRequest(string? Name, int HourlyRate, bool Is
 
 public sealed record OperationLineResponse(int Amount, string? Note);
 
+public sealed record EbitdaLineResponse(int? CategoryId, string? Category, bool IsRevenue, long Amount, bool CanExclude);
+
 public sealed record OperationListItem(
     Guid Id,
     OperationType Type,
@@ -82,6 +84,10 @@ public sealed record ShiftDetail(
     IReadOnlyList<ShiftEmployeeDetail> Employees,
     IReadOnlyList<PhotoResponse> Photos);
 
+public sealed record ExpenseCategoryChoice(int Id, string Name);
+
+public sealed record ExpenseCategoryEdit(int? CurrentCategoryId, IReadOnlyList<ExpenseCategoryChoice> Choices);
+
 public sealed record OperationDetail(
     Guid Id,
     OperationType Type,
@@ -93,7 +99,8 @@ public sealed record OperationDetail(
     string? CancelledBy,
     string? CancelReason,
     IReadOnlyList<TransactionResponse> Transactions,
-    ShiftDetail? Shift);
+    ShiftDetail? Shift,
+    ExpenseCategoryEdit? ExpenseCategory = null);
 
 public sealed record CancelRequest(string? Reason);
 
@@ -122,10 +129,11 @@ public sealed record ReceiptResponse(
     DateTimeOffset? ExpectedAt,
     int? ExpectedAmount,
     DateTimeOffset? ConfirmedAt,
+    DateTimeOffset? CreditedAt,
     int? ConfirmedAmount,
     bool IsDue);
 
-public sealed record ReceiptConfirmRequest(int Amount);
+public sealed record ReceiptConfirmRequest(int Amount, DateTimeOffset? CreditedAt = null);
 
 public sealed record ReceiptConfirmResponse(int Fee);
 
@@ -180,6 +188,7 @@ public sealed record SettingsBody(
 [JsonSerializable(typeof(EmployeeCreateRequest))]
 [JsonSerializable(typeof(EmployeeUpdateRequest))]
 [JsonSerializable(typeof(List<OperationListItem>))]
+[JsonSerializable(typeof(EbitdaLineResponse[]))]
 [JsonSerializable(typeof(OperationDetail))]
 [JsonSerializable(typeof(CancelRequest))]
 [JsonSerializable(typeof(RootPayoutRequest))]

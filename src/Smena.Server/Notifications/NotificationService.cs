@@ -69,7 +69,7 @@ public sealed class NotificationService(SmenaDbContext db, Ledger ledger, TimePr
         await EnqueueMovementsAsync(operation, settings, cancellationToken);
     }
 
-    /// <summary>Движения по сейфу и сотрудникам; для расхода из сейфа — ещё и запись в тему расходов.</summary>
+    /// <summary>Движения по сейфу и сотрудникам; расходы сейфа и банка отправляются в тему расходов.</summary>
     public async Task EnqueueOperationAsync(Operation operation, CancellationToken cancellationToken)
     {
         var settings = await LoadSettingsAsync(cancellationToken);
@@ -78,7 +78,7 @@ public sealed class NotificationService(SmenaDbContext db, Ledger ledger, TimePr
             return;
         }
 
-        if (operation.Type == OperationType.SafeExpense
+        if (operation.Type is OperationType.SafeExpense or OperationType.BankExpense
             && settings.ExpensesRoute is { } expenses
             && operation.Transactions is [var expense, ..])
         {
