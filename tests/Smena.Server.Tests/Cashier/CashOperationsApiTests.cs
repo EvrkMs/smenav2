@@ -152,7 +152,9 @@ public sealed class CashOperationsApiTests(SmenaApp app) : IAsyncLifetime
             [new CategoryResponse(SystemCategories.SafeOtherIncome.Id, "Прочий приход", false), new CategoryResponse(SystemCategories.SafeFromBank.Id, "Снято с банка", false)],
             income);
         Assert.Equal(
-            [new CategoryResponse(SystemCategories.SafeIncassation.Id, "Инкассация", false), new CategoryResponse(SystemCategories.SafeHousehold.Id, "Хозяйственные", true)],
+            [new CategoryResponse(SystemCategories.SafeIncassation.Id, "Инкассация", false),
+                new CategoryResponse(SystemCategories.SafeObligation.Id, "Обязательство", true),
+                new CategoryResponse(SystemCategories.SafeHousehold.Id, "Хозяйственные", true)],
             expense);
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
     }

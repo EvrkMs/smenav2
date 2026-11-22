@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 
 // Панель root раздаёт сам сервер по адресу /panel/: сборка кладётся в его wwwroot.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   base: '/panel/',
   build: {
     outDir: '../../src/Smena.Server/wwwroot/panel',

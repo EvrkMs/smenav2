@@ -1,18 +1,25 @@
 import { useState } from 'react';
-import { api, type Receipt } from '../api/client';
-import { useCall, useLoad } from '../api/hooks';
-import { Button, Checkbox, NumberField, Panel, TextField } from '../components/ui/primitives';
-import { useConfirm } from '../components/ui/ConfirmDialog';
-import { useToast } from '../components/ui/Toast';
-import { formatDate, formatDateTime, formatMoney, parseIntSafe } from '../lib/format';
+import type { Receipt } from '../../api/contracts';
+import { bankApi } from '../../api/bank';
+import { useCall, useLoad } from '../../api/hooks';
+import { Button, Checkbox, NumberField, Panel, TextField } from '../../components/ui/primitives';
+import { useConfirm } from '../../components/ui/ConfirmDialog';
+import { useToast } from '../../components/ui/Toast';
+import { formatDate, formatDateTime, formatMoney, parseIntSafe } from '../../lib/format';
 
 /**
  * Зачисления в банк: безнал смен и инкассации. Деньги считаются «в пути», пока
  * root не сверит их с выпиской и не введёт, сколько реально пришло.
  */
-export default function Receipts() {
+export default function Receipts({ onConfirmed }: { onConfirmed: () => void }) {
   const [showAll, setShowAll] = useState(false);
-  const { data, loading, reload } = useLoad(() => api.receipts(!showAll), [showAll]);
+  const { data, loading, reload } = useLoad(() => bankApi.receipts(!showAll), [showAll]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = data?.find((item) => item.id === selectedId);
+  const refresh = () => {
+    reload();
+    onConfirmed();
+  };
 
   return (
     <Panel title="Зачисления в банк">
@@ -21,39 +28,33 @@ export default function Receipts() {
       </div>
 
       {!data ? (
-        <p className="muted">{loading ? 'Загружаю…' : 'Нет данных.'}</p>
+        loading ? <p>Загружаю…</p> : <Button onClick={reload}>Повторить загрузку</Button>
       ) : data.length === 0 ? (
         <p className="muted">{showAll ? 'Зачислений нет.' : 'Ничего не ждёт подтверждения.'}</p>
       ) : (
-        <div className="table-scroll">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Отправлено</th>
-                <th>Канал</th>
-                <th className="num">Сумма</th>
-                <th>Ожидается</th>
-                <th className="num">По расчёту</th>
-                <th>Подтверждение</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.map((r) => (
-                <ReceiptRow key={r.id} receipt={r} onChanged={reload} />
-              ))}
-            </tbody>
-          </table>
+        <div className="directory-layout">
+          <div className="directory-list">
+            {data.map((item) => (
+              <button key={item.id} type="button" aria-pressed={item.id === selectedId} onClick={() => setSelectedId(item.id)}>
+                <span>{item.channel}<small>{formatDateTime(item.sentAt)}</small></span>
+                <span>{formatMoney(item.amount)} ₽<small>{item.confirmedAt ? 'Подтверждено' : item.isDue ? 'Пора сверить' : 'В пути'}</small></span>
+              </button>
+            ))}
+          </div>
+          {selected ? <ReceiptDetails key={selected.id} receipt={selected} onChanged={refresh} /> :
+            <p className="muted">Выберите зачисление для сверки с выпиской.</p>}
         </div>
       )}
     </Panel>
   );
 }
 
-function ReceiptRow({ receipt, onChanged }: { receipt: Receipt; onChanged: () => void }) {
+function ReceiptDetails({ receipt, onChanged }: { receipt: Receipt; onChanged: () => void }) {
   const call = useCall();
   const toast = useToast();
   const confirm = useConfirm();
   const [amount, setAmount] = useState(String(receipt.expectedAmount ?? receipt.amount));
+  const [today] = useState(() => new Intl.DateTimeFormat('sv-SE').format(new Date()));
   const [creditedDate, setCreditedDate] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -73,7 +74,7 @@ function ReceiptRow({ receipt, onChanged }: { receipt: Receipt; onChanged: () =>
     if (!ok) return;
 
     setBusy(true);
-    const result = await call(api.confirmReceipt(receipt.id, value, creditedAt));
+    const result = await call(bankApi.confirmReceipt(receipt.id, value, creditedAt));
     setBusy(false);
     if (result) {
       toast('success', result.fee > 0 ? `Зачислено. Комиссия ${formatMoney(result.fee)} ₽.` : 'Зачислено без комиссии.');
@@ -91,27 +92,22 @@ function ReceiptRow({ receipt, onChanged }: { receipt: Receipt; onChanged: () =>
     if (!ok) return;
 
     setBusy(true);
-    const result = await call(api.unconfirmReceipt(receipt.id).then(() => true));
+    const result = await call(bankApi.unconfirmReceipt(receipt.id).then(() => true));
     setBusy(false);
     if (result) onChanged();
   };
 
   return (
-    <tr>
-      <td className="tabular">{formatDateTime(receipt.sentAt)}</td>
-      <td>
-        {receipt.channel}
-        {receipt.note && <div className="muted">{receipt.note}</div>}
-      </td>
-      <td className="num">{formatMoney(receipt.amount)}</td>
-      <td>
-        {formatDate(receipt.expectedAt)}
-        {receipt.isDue && <span className="badge badge-warn">пора сверить</span>}
-      </td>
-      <td className="num">{receipt.expectedAmount === null ? '—' : formatMoney(receipt.expectedAmount)}</td>
-      <td>
+    <div className="entry-sheet">
+      <h3>{receipt.channel}</h3>
+      <p className="muted">{formatDateTime(receipt.sentAt)}{receipt.note && ` · ${receipt.note}`}</p>
+      <dl className="detail-grid">
+        <div><dt>Отправлено</dt><dd>{formatMoney(receipt.amount)} ₽</dd></div>
+        <div><dt>Ожидается</dt><dd>{formatDate(receipt.expectedAt)}</dd></div>
+        <div><dt>По расчёту</dt><dd>{receipt.expectedAmount === null ? '—' : `${formatMoney(receipt.expectedAmount)} ₽`}</dd></div>
+      </dl>
         {receipt.confirmedAt ? (
-          <div className="row-actions">
+          <div className="flex flex-wrap items-end gap-3">
             <div className="tabular">
               {formatMoney(receipt.confirmedAmount ?? 0)} ₽
               <div>Зачислено: {formatDate(receipt.creditedAt)}</div>
@@ -122,15 +118,15 @@ function ReceiptRow({ receipt, onChanged }: { receipt: Receipt; onChanged: () =>
             </Button>
           </div>
         ) : (
-          <div className="row-actions">
+          <div className="flex flex-wrap items-end gap-3">
             <div style={{ width: 120 }}>
-              <NumberField value={amount} maxDigits={8} onValueChange={setAmount} aria-label="Зачислено, ₽" />
+              <NumberField value={amount} maxDigits={8} onValueChange={setAmount} label="Зачислено, ₽" />
             </div>
             <TextField
               label="Дата по выписке"
               type="date"
               value={creditedDate}
-              max={new Intl.DateTimeFormat('sv-SE').format(new Date())}
+              max={today}
               onChange={(event) => setCreditedDate(event.target.value)}
             />
             <Button className="btn-small" disabled={busy} onClick={confirmReceipt}>
@@ -138,7 +134,7 @@ function ReceiptRow({ receipt, onChanged }: { receipt: Receipt; onChanged: () =>
             </Button>
           </div>
         )}
-      </td>
-    </tr>
+
+    </div>
   );
 }

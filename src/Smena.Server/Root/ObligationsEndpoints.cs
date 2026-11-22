@@ -17,10 +17,52 @@ internal sealed record ObligationsPlan(
 
 internal static class ObligationsEndpoints
 {
+    internal sealed record PaymentLink(Guid? ObligationId, DateOnly? Month, Guid? PreviousId, DateOnly? PreviousMonth);
+
     public static void MapObligationsApi(this RouteGroupBuilder api)
     {
         api.MapGet("/obligations", GetAsync);
         api.MapPut("/obligations", SaveAsync);
+        api.MapPut("/obligations/payments/{id:guid}", LinkPaymentAsync);
+    }
+
+    private static IQueryable<AccountMovement> Expenses(SmenaDbContext db) =>
+        db.AccountMovements.Where(entry => !entry.IsCancelled &&
+            (entry.CategoryId == SystemCategories.SafeObligation.Id && entry.OperationType == OperationType.SafeExpense ||
+             entry.CategoryId == SystemCategories.BankObligation.Id && entry.OperationType == OperationType.BankExpense));
+
+    private static bool IsScheduled(PlannedObligation item, DateOnly month)
+    {
+        var firstMonth = new DateOnly(item.DueDate.Year, item.DueDate.Month, 1);
+        return month.Day == 1 && (month == firstMonth || item.Monthly && month > firstMonth);
+    }
+
+    private static async Task<IResult> LinkPaymentAsync(Guid id, PaymentLink link, SmenaDbContext db,
+        Ledger ledger, CancellationToken cancellationToken)
+    {
+        await using var transaction = await ledger.BeginAsync(cancellationToken);
+        if (!await Expenses(db).AnyAsync(entry => entry.OperationId == id, cancellationToken))
+            return RootEndpoints.Rejected("Выберите действующий расход категории «Обязательство».");
+
+        var operation = await db.Operations.SingleAsync(op => op.Id == id, cancellationToken);
+        if (operation.ObligationId == link.ObligationId && operation.ObligationMonth == link.Month)
+            return TypedResults.NoContent();
+        if (operation.ObligationId != link.PreviousId || operation.ObligationMonth != link.PreviousMonth)
+            return RootEndpoints.Rejected("Привязка уже изменилась. Обновите список оплат.");
+        if (link.ObligationId is null != (link.Month is null))
+            return RootEndpoints.Rejected("Укажите обязательство и месяц платежа.");
+        if (link.Month is { } month)
+        {
+            var settings = await db.ClubSettings.AsNoTracking().SingleAsync(cancellationToken);
+            if (!ObligationsPlan.Read(settings.ObligationsPlan).Items.Any(item =>
+                    item.Id == link.ObligationId && IsScheduled(item, month)))
+                return RootEndpoints.Rejected("На этот месяц выбранное обязательство не запланировано.");
+        }
+
+        operation.SetObligation(link.ObligationId, link.Month);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return TypedResults.NoContent();
     }
 
     private static async Task<IResult> GetAsync(SmenaDbContext db, TimeProvider clock, CancellationToken cancellationToken)
@@ -41,8 +83,15 @@ internal static class ObligationsEndpoints
             .Select(static group => new { IsPayout = group.Key, Amount = group.Sum(entry => -(long)entry.SignedAmount) })
             .ToListAsync(cancellationToken);
 
+        var payments = await (from entry in Expenses(db)
+            join op in db.Operations on entry.OperationId equals op.Id
+            orderby entry.OccurredAt descending, op.Id
+            select new { entry.OperationId, entry.OccurredAt, entry.Comment, entry.Amount,
+                IsSafe = entry.AccountKind == AccountKind.Safe, op.ObligationId, Month = op.ObligationMonth })
+            .ToListAsync(cancellationToken);
         return TypedResults.Ok(new
         {
+            Payments = payments,
             Plan = ObligationsPlan.Read(settings.ObligationsPlan),
             Today = DateOnly.FromDateTime(now.DateTime),
             PayrollDebt = balances.Where(static balance => balance > 0).Sum(),
@@ -71,6 +120,12 @@ internal static class ObligationsEndpoints
         {
             return RootEndpoints.Rejected("План уже изменился. Откройте вкладку заново и повторите правку.");
         }
+
+        var allocated = await db.Operations.Where(op => op.CancelledAt == null && op.ObligationId != null)
+            .Select(op => new { op.ObligationId, op.ObligationMonth }).Distinct().ToListAsync(cancellationToken);
+        if (allocated.Any(link => !request.Items.Any(item => item.Id == link.ObligationId
+                && link.ObligationMonth is { } month && IsScheduled(item, month))))
+            return RootEndpoints.Rejected("У обязательства есть привязанные оплаты. Сначала снимите привязку для исключаемых месяцев.");
 
         var updated = request with
         {

@@ -1,23 +1,31 @@
 import { useState } from 'react';
-import { api, newRequestKey, type ObligationsReport, type PlannedObligation } from '../api/client';
-import { useCall, useLoad } from '../api/hooks';
-import { Button, Checkbox, NumberField, Panel, TextField } from '../components/ui/primitives';
-import { useToast } from '../components/ui/Toast';
-import { formatMoney } from '../lib/format';
-import { dateInMonth, paymentDate } from '../lib/obligations';
+import { newRequestKey } from '../../api/client';
+import type { ObligationsReport, PlannedObligation } from '../../api/contracts';
+import { reportsApi } from '../../api/reports';
+import { useCall, useLoad } from '../../api/hooks';
+import { Button, Checkbox, NumberField, Panel, TextField } from '../../components/ui/primitives';
+import { useToast } from '../../components/ui/Toast';
+import { formatMoney } from '../../lib/format';
+import { dateInMonth, paidFor, paymentDate } from '../../lib/obligations';
+import { PaymentAssignments } from './PaymentAssignments';
 
-export default function Obligations() {
-  const { data, loading, reload } = useLoad(api.obligations, []);
+export default function Obligations({ showPayments = false }: { showPayments?: boolean }) {
+  const { data, loading, reload } = useLoad(reportsApi.obligations, []);
   return (
-    <Panel title="Обязательства">
-      {data ? <ObligationsForm report={data} /> : loading ? <p>Загружаю…</p> : (
+    <Panel>
+      <nav className="toolbar" aria-label="Обязательства">
+        <a className="console-back" aria-current={!showPayments ? 'page' : undefined} href="#obligations">Платёжный календарь</a>
+        <a className="console-back" aria-current={showPayments ? 'page' : undefined} href="#obligations/payments">Привязка оплат</a>
+      </nav>
+      {data ? (showPayments ? <PaymentAssignments report={data} reload={reload} /> :
+        <ObligationsForm report={data} reload={reload} />) : loading ? <p>Загружаю…</p> : (
         <Button onClick={reload}>Повторить загрузку</Button>
       )}
     </Panel>
   );
 }
 
-function ObligationsForm({ report }: { report: ObligationsReport }) {
+function ObligationsForm({ report, reload }: { report: ObligationsReport; reload: () => void }) {
   const [plan, setPlan] = useState(report.plan);
   const [amount, setAmount] = useState(String(report.plan.payrollAmount));
   const [days, setDays] = useState(report.plan.payrollDays.join(', '));
@@ -33,11 +41,12 @@ function ObligationsForm({ report }: { report: ObligationsReport }) {
     }
 
     setBusy(true);
-    const updated = await call(api.saveObligations({ ...plan, payrollAmount: Number(amount), payrollDays }));
+    const updated = await call(reportsApi.saveObligations({ ...plan, payrollAmount: Number(amount), payrollDays }));
     setBusy(false);
     if (updated) {
       setPlan(updated);
       setDays(updated.payrollDays.join(', '));
+      reload();
       toast('success', 'План сохранён.');
     }
   };
@@ -50,18 +59,44 @@ function ObligationsForm({ report }: { report: ObligationsReport }) {
   };
 
   const schedule = [
-    ...plan.payrollDays.map((day) => ({ name: 'Зарплата', date: dateInMonth(month, day), amount: null })),
-    ...plan.items.map((item) => ({ name: item.name, date: paymentDate(item, month), amount: item.amount })),
+    ...report.plan.payrollDays.map((day) => ({ name: 'Зарплата', date: dateInMonth(month, day), amount: null, paid: 0 })),
+    ...report.plan.items.map((item) => ({ name: item.name, date: paymentDate(item, month), amount: item.amount,
+      paid: paidFor(report.payments, item.id, month) })),
   ].filter((item) => item.date).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
 
   return (
     <>
-      <h3>Зарплата</h3>
+      <h3>Расчёты по зарплате</h3>
       <dl className="detail-grid">
         <div><dt>Текущий долг сотрудникам</dt><dd>{formatMoney(report.payrollDebt)} ₽</dd></div>
         <div><dt>Выплачено в этом месяце</dt><dd>{formatMoney(report.payrollPaid)} ₽</dd></div>
         <div><dt>Зачтено за расхождения в этом месяце</dt><dd>{formatMoney(report.payrollOffset)} ₽</dd></div>
       </dl>
+
+
+      <h3>График выплат</h3>
+      <TextField className="compact-date" label="Месяц" type="month" value={month} onChange={(event) => event.target.value && setMonth(event.target.value)} />
+      <p>План ЗП на месяц: <strong>{formatMoney(plan.payrollAmount)} ₽</strong></p>
+      {schedule.length === 0 ? <p>На этот месяц выплат в плане нет.</p> : (
+        <div className="table-scroll">
+          <table className="table">
+            <thead><tr><th>Дата</th><th>Обязательство</th><th className="num">План, ₽</th><th className="num">Оплачено, ₽</th><th className="num">Осталось, ₽</th></tr></thead>
+            <tbody>
+              {schedule.map((payment, index) => (
+                <tr key={index}>
+                  <td>{payment.date?.split('-').reverse().join('.')}</td>
+                  <td>{payment.name}</td>
+                  <td className="num">{payment.amount === null ? '—' : formatMoney(payment.amount)}</td>
+                  <td className="num">{payment.amount === null ? '—' : formatMoney(payment.paid)}</td>
+                  <td className="num">{payment.amount === null ? '—' : formatMoney(Math.max(0, payment.amount - payment.paid))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <details className="plan-editor">
+        <summary>Настроить план выплат</summary>
       <fieldset disabled={busy}>
         <div className="toolbar">
           <NumberField label="План ЗП на месяц, ₽" value={amount} maxDigits={9} onValueChange={setAmount} />
@@ -88,26 +123,7 @@ function ObligationsForm({ report }: { report: ObligationsReport }) {
           <Button onClick={() => void save()}>Сохранить план</Button>
         </div>
       </fieldset>
-
-      <h3>График выплат</h3>
-      <TextField label="Месяц" type="month" value={month} onChange={(event) => event.target.value && setMonth(event.target.value)} />
-      <p>План ЗП на месяц: <strong>{formatMoney(plan.payrollAmount)} ₽</strong></p>
-      {schedule.length === 0 ? <p>На этот месяц выплат в плане нет.</p> : (
-        <div className="table-scroll">
-          <table className="table">
-            <thead><tr><th>Дата</th><th>Обязательство</th><th className="num">Сумма, ₽</th></tr></thead>
-            <tbody>
-              {schedule.map((payment, index) => (
-                <tr key={index}>
-                  <td>{payment.date?.split('-').reverse().join('.')}</td>
-                  <td>{payment.name}</td>
-                  <td className="num">{payment.amount === null ? '—' : formatMoney(payment.amount)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      </details>
     </>
   );
 }

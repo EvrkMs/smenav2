@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { api, type Category, type CategoryKind } from '../api/client';
-import { useCall, useLoad } from '../api/hooks';
-import { Button, Panel, Select, TextField } from '../components/ui/primitives';
-import { useToast } from '../components/ui/Toast';
+import type { Category, CategoryKind } from '../../api/contracts';
+import { configurationApi } from '../../api/configuration';
+import { useCall, useLoad } from '../../api/hooks';
+import { Button, Panel, Select, TextField } from '../../components/ui/primitives';
+import { useToast } from '../../components/ui/Toast';
 
 const kinds: { kind: CategoryKind; title: string; hint: string }[] = [
   { kind: 'SafeExpense', title: 'Расходы сейфа', hint: 'выбирает администратор на кассе' },
   { kind: 'SafeIncome', title: 'Приходы сейфа', hint: 'выбирает администратор на кассе' },
-  { kind: 'BankExpense', title: 'Расходы банка', hint: 'для вкладки «Банк и остатки»' },
-  { kind: 'BankIncome', title: 'Приходы банка', hint: 'для вкладки «Банк и остатки»' },
+  { kind: 'BankExpense', title: 'Расходы банка', hint: 'для вкладки «Банк»' },
+  { kind: 'BankIncome', title: 'Приходы банка', hint: 'для вкладки «Банк»' },
   { kind: 'Expense', title: 'Расходы (P&L)', hint: 'создаются сами вместе с категориями сейфа и банка' },
   { kind: 'Revenue', title: 'Выручка (P&L)', hint: 'создаются сами вместе с категориями сейфа и банка' },
   { kind: 'Employee', title: 'Операции с сотрудником', hint: 'служебные' },
@@ -36,30 +37,36 @@ const counterOptions: Record<string, [string, string][]> = {
 
 /** Справочники категорий. У каждого вида счёта — свой. */
 export default function Categories() {
-  const { data, reload } = useLoad(() => api.categories(), []);
+  const { data, loading, reload } = useLoad(configurationApi.categories, []);
+  const [kind, setKind] = useState<CategoryKind>('SafeExpense');
+  const [adding, setAdding] = useState(false);
+  const group = kinds.find((entry) => entry.kind === kind)!;
+  const categories = data?.filter((item) => item.kind === kind);
 
   return (
-    <div className="page-wide">
-      <AddCategory onDone={reload} />
-      <div className="page-grid">
-        {kinds.map(({ kind, title, hint }) => (
-          <Panel key={kind} title={title}>
-            <p className="muted hint" style={{ marginTop: -8 }}>
-              {hint}
-            </p>
-            <div className="table-scroll">
-              <table className="table">
-                <tbody>
-                  {(data ?? [])
-                    .filter((c) => c.kind === kind)
-                    .map((c) => (
-                      <CategoryRow key={c.id} category={c} onChanged={reload} />
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
-        ))}
+    <div className="directory-layout">
+      <Panel title="Справочники">
+        <div className="directory-list">
+          {kinds.map((entry) => (
+            <button type="button" key={entry.kind} aria-pressed={entry.kind === kind}
+              onClick={() => { setKind(entry.kind); setAdding(false); }}>
+              {entry.title}<span>{data?.filter((item) => item.kind === entry.kind).length}</span>
+            </button>
+          ))}
+        </div>
+      </Panel>
+      <div className="grid min-w-0 gap-3">
+        <Panel title={group.title}>
+          <p className="muted">{group.hint}</p>
+          {!data ? loading ? <p>Загружаю…</p> : <Button onClick={reload}>Повторить загрузку</Button> :
+            categories?.length ? (
+              <div className="table-scroll"><table className="table"><tbody>
+                {categories.map((item) => <CategoryRow key={item.id} category={item} onChanged={reload} />)}
+              </tbody></table></div>
+            ) : <p>Категорий пока нет.</p>}
+          {counterOptions[kind] && <Button onClick={() => setAdding(!adding)}>{adding ? 'Закрыть форму' : 'Добавить категорию'}</Button>}
+        </Panel>
+        {adding && <AddCategory key={kind} kind={kind} onDone={() => { reload(); setAdding(false); }} />}
       </div>
     </div>
   );
@@ -71,7 +78,7 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
   const [name, setName] = useState(category.name);
 
   const save = async (patch: { name: string; isArchived: boolean }) => {
-    const result = await call(api.updateCategory(category.id, patch).then(() => true));
+    const result = await call(configurationApi.updateCategory(category.id, patch).then(() => true));
     if (result) {
       setEditing(false);
       onChanged();
@@ -122,25 +129,20 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
   );
 }
 
-function AddCategory({ onDone }: { onDone: () => void }) {
+function AddCategory({ kind, onDone }: { kind: CategoryKind; onDone: () => void }) {
   const call = useCall();
   const toast = useToast();
-  const [kind, setKind] = useState<CategoryKind>('SafeExpense');
   const [name, setName] = useState('');
-  const [counter, setCounter] = useState('expense');
+  const [counter, setCounter] = useState(counterOptions[kind][0][0]);
   const [busy, setBusy] = useState(false);
 
   const counters = counterOptions[kind] ?? [];
 
-  const changeKind = (next: CategoryKind) => {
-    setKind(next);
-    setCounter(counterOptions[next]?.[0][0] ?? '');
-  };
 
   const submit = async () => {
     if (!name.trim()) return toast('error', 'Введите название.');
     setBusy(true);
-    const result = await call(api.createCategory({ kind, name: name.trim(), counter: counters.length > 0 ? counter : null }));
+    const result = await call(configurationApi.createCategory({ kind, name: name.trim(), counter: counters.length > 0 ? counter : null }));
     setBusy(false);
     if (result) {
       toast('success', 'Категория добавлена.');
@@ -152,15 +154,6 @@ function AddCategory({ onDone }: { onDone: () => void }) {
   return (
     <Panel title="Новая категория">
       <div className="inline-fields">
-        <Select label="Справочник" value={kind} onChange={(e) => changeKind(e.target.value as CategoryKind)}>
-          {kinds
-            .filter((k) => counterOptions[k.kind])
-            .map((k) => (
-              <option key={k.kind} value={k.kind}>
-                {k.title}
-              </option>
-            ))}
-        </Select>
         <TextField label="Название" value={name} onChange={(e) => setName(e.target.value)} />
         <Select label="Куда идут деньги с другой стороны" value={counter} onChange={(e) => setCounter(e.target.value)}>
           {counters.map(([value, label]) => (

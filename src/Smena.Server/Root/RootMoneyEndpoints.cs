@@ -157,6 +157,10 @@ internal static class RootMoneyEndpoints
             return RootEndpoints.Rejected("Выберите действующую категорию расхода для этого счёта.");
         }
 
+        if (category.Id != edit.Source.CategoryId)
+        {
+            operation.SetObligation(null, null);
+        }
         edit.Source.ChangeCategory(category.Id);
         edit.Expense.ChangeCategory(expenseCategoryId);
         edit.Movement.RenameNote(category.Name);
@@ -294,6 +298,7 @@ internal static class RootMoneyEndpoints
                 row.OccurredAt,
                 IsSafe = row.AccountKind == AccountKind.Safe,
                 Amount = row.SignedAmount,
+                IsObligation = row.CategoryId == SystemCategories.SafeObligation.Id || row.CategoryId == SystemCategories.BankObligation.Id,
                 Group = row.IsTransfer ? "transfer"
                     : row.CategoryId == SystemCategories.BankFee.Id ? "fee"
                     : row.CategoryId == SystemCategories.SafeShortage.Id ? "shortage"

@@ -30,6 +30,15 @@ public sealed class Operation
 
     public Guid? IdempotencyKey { get; private set; }
 
+    public Guid? ObligationId { get; private set; }
+    public DateOnly? ObligationMonth { get; private set; }
+
+    internal void SetObligation(Guid? id, DateOnly? month)
+    {
+        ObligationId = id;
+        ObligationMonth = month;
+    }
+
     public DateTimeOffset? CancelledAt { get; private set; }
 
     public string? CancelledBy { get; private set; }

@@ -150,6 +150,10 @@ public static class SystemCategories
 
     public static CategoryRef EmployeeOpening { get; } = new(34, CategoryKind.Employee);
 
+    public static CategoryRef ObligationExpense { get; } = new(35, CategoryKind.Expense);
+    public static CategoryRef SafeObligation { get; } = new(36, CategoryKind.SafeExpense);
+    public static CategoryRef BankObligation { get; } = new(37, CategoryKind.BankExpense);
+
     internal static Category[] Seed() =>
     [
         Category.System(RevenueShift, "revenue.shift", "Выручка смены"),
@@ -194,6 +198,9 @@ public static class SystemCategories
         Category.System(SafeOpening, "safe.opening", "Стартовый остаток"),
         Category.System(BankOpening, "bank.opening", "Стартовый остаток"),
         Category.System(EmployeeOpening, "employee.opening", "Стартовый остаток"),
+        Category.System(ObligationExpense, "expense.obligation", "Обязательство"),
+        Category.System(SafeObligation, "safe.obligation", "Обязательство", SystemAccounts.Expense, ObligationExpense),
+        Category.System(BankObligation, "bank.obligation", "Обязательство", SystemAccounts.Expense, ObligationExpense),
     ];
 }
 

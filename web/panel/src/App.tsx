@@ -1,17 +1,24 @@
-import { useEffect, useState } from 'react';
-import { api, ApiError, setUnauthorizedHandler } from './api/client';
-import { Button, TextField } from './components/ui/primitives';
-import Overview from './pages/Overview';
-import Operations from './pages/Operations';
-import Shifts from './pages/Shifts';
-import Receipts from './pages/Receipts';
-import Employees from './pages/Employees';
-import Money from './pages/Money';
-import Categories from './pages/Categories';
-import Settings from './pages/Settings';
-import { CashFlow, Ebitda } from './pages/Reports';
-import Obligations from './pages/Obligations';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import Login from './features/session/Login';
+import { setUnauthorizedHandler } from './api/client';
+import { sessionApi } from './api/session';
+import { Button } from './components/ui/primitives';
+import Overview from './features/overview/Overview';
+import Operations from './features/operations/Operations';
+import Shifts from './features/shifts/Shifts';
+import Employees from './features/team/Employees';
+import Money from './features/bank/Money';
+import Categories from './features/settings/Categories';
+import { ClubSettings } from './features/settings/Settings';
+import { Password } from './features/settings/Password';
+import { Devices } from './features/settings/Devices';
+import Inventory from './features/team/Inventory';
+import OpeningBalances from './features/settings/OpeningBalances';
+import { CashFlow } from './features/finance/Reports';
+import { Ebitda } from './features/finance/Ebitda';
+import Obligations from './features/finance/Obligations';
 import './App.css';
+import './Console.css';
 
 const primaryTabs = [
   { key: 'overview', label: 'Обзор', component: Overview },
@@ -26,15 +33,33 @@ const reportTabs = [
 
 const secondaryTabs = [
   { key: 'obligations', label: 'Обязательства', component: Obligations },
-  { key: 'receipts', label: 'Зачисления в банк', component: Receipts },
   { key: 'employees', label: 'Сотрудники', component: Employees },
-  { key: 'money', label: 'Банк и остатки', component: Money },
-  { key: 'categories', label: 'Категории', component: Categories },
-  { key: 'settings', label: 'Настройки', component: Settings },
+  { key: 'money', label: 'Банк', component: Money },
+  { key: 'inventory', label: 'Инвентаризация', component: Inventory },
 ] as const;
 
-const tabs = [...primaryTabs, ...reportTabs, ...secondaryTabs];
-type TabKey = (typeof tabs)[number]['key'];
+const settingsTabs = [
+  { key: 'settings', label: 'Клуб', component: ClubSettings },
+  { key: 'categories', label: 'Категории', component: Categories },
+  { key: 'opening-balances', label: 'Стартовые остатки', component: OpeningBalances },
+  { key: 'devices', label: 'Устройства кассы', component: Devices },
+  { key: 'password', label: 'Пароль', component: Password },
+] as const;
+
+const sections = [
+  { label: 'Клуб', pages: primaryTabs },
+  { label: 'Финансы', pages: [secondaryTabs[2], secondaryTabs[0], ...reportTabs] },
+  { label: 'Команда', pages: [secondaryTabs[1], secondaryTabs[3]] },
+  { label: 'Настройки', pages: settingsTabs },
+] as const;
+
+type Page = (typeof sections)[number]['pages'][number];
+
+function subscribeToAddress(onChange: () => void) {
+  window.addEventListener('hashchange', onChange);
+  return () => window.removeEventListener('hashchange', onChange);
+}
+
 
 export default function App() {
   // undefined — ещё не знаем, вошли ли; null — не вошли.
@@ -42,7 +67,7 @@ export default function App() {
 
   useEffect(() => {
     setUnauthorizedHandler(() => setUser(null));
-    api
+    sessionApi
       .me()
       .then((me) => setUser(me.username))
       .catch(() => setUser(null));
@@ -53,103 +78,63 @@ export default function App() {
   return <Workspace user={user} onLoggedOut={() => setUser(null)} />;
 }
 
-function Login({ onLoggedIn }: { onLoggedIn: (username: string) => void }) {
-  const [username, setUsername] = useState('root');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const submit = async () => {
-    if (!password) return;
-    setBusy(true);
-    setError('');
-    try {
-      const me = await api.login(username, password);
-      onLoggedIn(me.username);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Не удалось войти.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="token-gate">
-      <form
-        className="token-gate-card"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <h3>Смена — панель</h3>
-        <TextField label="Имя" value={username} autoComplete="username" onChange={(e) => setUsername(e.target.value)} />
-        <TextField
-          label="Пароль"
-          type="password"
-          value={password}
-          autoFocus
-          autoComplete="current-password"
-          onChange={(e) => setPassword(e.target.value)}
-        />
-        {error && <p className="muted value-negative hint" style={{ marginTop: 0 }}>{error}</p>}
-        <Button type="submit" disabled={busy || !password}>
-          {busy ? 'Вхожу…' : 'Войти'}
-        </Button>
-      </form>
-    </div>
-  );
-}
-
 function Workspace({ user, onLoggedOut }: { user: string; onLoggedOut: () => void }) {
-  const [active, setActive] = useState<TabKey>('overview');
-  const [reportsOpen, setReportsOpen] = useState(false);
-  const reportActive = reportTabs.some((tab) => tab.key === active);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const hash = useSyncExternalStore(subscribeToAddress, () => window.location.hash);
+  const [pageKey, recordId, recordPage] = hash.slice(1).split('/');
+  const selectedId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(recordId ?? '') ? recordId : undefined;
+  const section = sections.find(({ pages }) => pages.some(({ key }) => key === pageKey)) ?? sections[0];
+  const page: Page = section.pages.find(({ key }) => key === pageKey) ?? section.pages[0];
 
   const logout = async () => {
-    await api.logout().catch(() => undefined);
+    await sessionApi.logout().catch(() => undefined);
     onLoggedOut();
   };
 
-  // В отличие от кассы, вкладка создаётся заново при каждом открытии: в панели
-  // важнее видеть свежие данные, чем сохранить недозаполненную форму.
-  const Active = tabs.find((t) => t.key === active)!.component;
-  const renderTab = (tab: (typeof tabs)[number]) => (
-    <button key={tab.key} type="button" className={tab.key === active ? 'tab active' : 'tab'}
-      aria-current={tab.key === active ? 'page' : undefined} onClick={() => setActive(tab.key)}>
-      {tab.label}
-    </button>
-  );
+  let content;
+  if (page.key === 'overview') {
+    content = <Overview />;
+  } else if (page.key === 'shifts') {
+    const offset = Number(recordPage ?? 0);
+    const selectedOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+    content = <Shifts selectedId={selectedId} selectedOffset={selectedOffset} />;
+  } else if (page.key === 'obligations') {
+    content = <Obligations showPayments={recordId === 'payments'} />;
+  } else if (page.key === 'operations') {
+    content = <Operations selectedId={selectedId} />;
+  } else {
+    const PageContent = page.component;
+    content = <PageContent />;
+  }
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <span className="app-title">Смена — панель</span>
-        <div className="app-header-right">
-          <span className="muted">{user}</span>
-          <Button variant="ghost" onClick={logout}>
-            Выйти
-          </Button>
+    <div className={menuOpen ? 'console console-menu-open' : 'console'}>
+      <header className="console-header">
+        <Button className="console-menu-toggle" variant="ghost" aria-expanded={menuOpen}
+          aria-controls="console-navigation" onClick={() => setMenuOpen((open) => !open)}>
+          Разделы
+        </Button>
+        <a className="console-brand" href="#overview">Смена</a>
+        <div className="console-account">
+          <span>{user}</span>
+          <Button variant="ghost" onClick={logout}>Выйти</Button>
         </div>
       </header>
-      <div className="app-body">
-        <nav className="tabs">
-          {primaryTabs.map(renderTab)}
-          <div className="report-tabs">
-            <button type="button" className={reportActive && !reportsOpen ? 'tab report-tab active' : 'tab report-tab'}
-              aria-expanded={reportsOpen} aria-controls="report-tabs" onClick={() => setReportsOpen((open) => !open)}>
-              Сводки
-            </button>
-            <div id="report-tabs" className="report-tab-items" hidden={!reportsOpen}>
-              {reportTabs.map(renderTab)}
-            </div>
+      <nav id="console-navigation" className="console-sidebar" aria-label="Разделы панели">
+        {sections.map(({ label, pages }) => (
+          <div className="console-nav-group" key={label}>
+            <span>{label}</span>
+            {pages.map(({ key, label: pageLabel }) => (
+              <a key={key} href={`#${key}`} aria-current={key === page.key ? 'page' : undefined}
+                onClick={() => setMenuOpen(false)}>{pageLabel}</a>
+            ))}
           </div>
-          {secondaryTabs.map(renderTab)}
-        </nav>
-        <main className="tab-content">
-          <Active />
-        </main>
-      </div>
+        ))}
+      </nav>
+      <main className="console-content" key={page.key}>
+        <h1>{page.label}</h1>
+        {content}
+      </main>
     </div>
   );
 }

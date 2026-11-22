@@ -1,4 +1,9 @@
-import type { PlannedObligation } from '../api/client';
+import type { PlannedObligation, ObligationPayment } from '../api/contracts';
+
+export function paidFor(payments: ObligationPayment[], id: string, month: string) {
+  return payments.reduce((paid, payment) =>
+    payment.obligationId === id && payment.month === month + '-01' ? paid + payment.amount : paid, 0);
+}
 
 export function dateInMonth(month: string, day: number) {
   const [year, monthNumber] = month.split('-').map(Number);

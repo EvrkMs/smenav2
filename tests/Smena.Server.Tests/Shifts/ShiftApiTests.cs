@@ -280,7 +280,7 @@ public sealed class ShiftApiTests(SmenaApp app) : IAsyncLifetime
 
         var lines = await GetAsync<EbitdaLineResponse[]>(root,
             "/api/root/reports/ebitda?from=2000-01-01T00:00:00Z&until=2100-01-01T00:00:00Z");
-        Assert.Equal(9500, Assert.Single(lines.Where(line => line.IsRevenue)).Amount);
+        Assert.Equal(9500, Assert.Single(lines, line => line.IsRevenue).Amount);
         Assert.Contains(lines, line => line.CategoryId == SystemCategories.ExpensePayroll.Id && line.Amount == 3000);
         Assert.Contains(lines, line => line.CategoryId == SystemCategories.SafeShortage.Id && line.Amount == 200 && !line.CanExclude);
         Assert.Contains(lines, line => line.CategoryId == SystemCategories.EmployeeShortage.Id && line.Amount == -700 && !line.CanExclude);
@@ -329,8 +329,8 @@ public sealed class ShiftApiTests(SmenaApp app) : IAsyncLifetime
                 SystemCategories.EmployeeAccrual, SystemCategories.EmployeeShortage,
             ],
             system.Take(11).Select(category => category.Ref));
-        Assert.Equal(34, system.Count);
-        Assert.Equal(Enumerable.Range(1, 34), system.Select(category => category.Id));
+        Assert.Equal(37, system.Count);
+        Assert.Equal(Enumerable.Range(1, 37), system.Select(category => category.Id));
     }
 
     [Fact]

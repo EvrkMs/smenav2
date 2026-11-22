@@ -1,34 +1,20 @@
+import { usePeriod } from './usePeriod';
 import { useState } from 'react';
-import { api, type CashFlowLine, type CashFlowMovement, type CashFlowReport, type ObligationsReport } from '../api/client';
-import { useLoad } from '../api/hooks';
-import { Button, Checkbox, Panel, TextField } from '../components/ui/primitives';
-import { formatMoney, signClass } from '../lib/format';
-import { dateInMonth, paymentDate } from '../lib/obligations';
-import { OperationDrawer } from './Operations';
-
-function localDate(date: Date) {
-  return new Intl.DateTimeFormat('sv-SE').format(date);
-}
-
-function usePeriod(today = localDate(new Date())) {
-  const [from, setFrom] = useState(() => `${today.slice(0, 7)}-01`);
-  const [to, setTo] = useState(today);
-  const valid = Boolean(from && to && from <= to);
-  const fields = (
-    <div className="toolbar">
-      <TextField label="С" type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} />
-      <TextField label="По" type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} />
-    </div>
-  );
-  return { from, to, valid, fields };
-}
+import type { CashFlowLine, CashFlowMovement, CashFlowReport, ObligationsReport } from '../../api/contracts';
+import { dashboardApi } from '../../api/dashboard';
+import { reportsApi } from '../../api/reports';
+import { useLoad } from '../../api/hooks';
+import { Button, Panel } from '../../components/ui/primitives';
+import { formatMoney, signClass } from '../../lib/format';
+import { dateInMonth, paidFor, paymentDate } from '../../lib/obligations';
+import { OperationDrawer } from '../operations/Operations';
 
 export function CashFlow() {
-  const { data: obligations, loading, reload: reloadObligations } = useLoad(api.obligations, []);
-  const { data: overview, reload: reloadOverview } = useLoad(api.overview, []);
+  const { data: obligations, loading, reload: reloadObligations } = useLoad(reportsApi.obligations, []);
+  const { data: overview, reload: reloadOverview } = useLoad(dashboardApi.overview, []);
 
   return (
-    <Panel title="ОДДС">
+    <Panel title="Движение денежных средств">
       {loading && !obligations ? <p className="muted">Загружаю…</p> : (
         <CashFlowPeriod obligations={obligations} available={overview ? overview.safe + overview.bankConfirmed : null}
           refreshCoverage={() => {
@@ -47,7 +33,7 @@ function CashFlowPeriod({ obligations, available, refreshCoverage }: {
 }) {
   const { from, to, valid, fields } = usePeriod(obligations?.today);
   const { data, loading, reload } = useLoad(
-    async () => ({ from, to, report: valid ? await api.cashFlow(from, to) : null }),
+    async () => ({ from, to, report: valid ? await reportsApi.cashFlow(from, to) : null }),
     [from, to, valid],
   );
   const report = data?.from === from && data.to === to ? data.report : null;
@@ -83,7 +69,8 @@ function accountSummary(opening: number, movements: CashFlowMovement[], extraGro
     rows: [
       { label: 'Остаток на начало', amount: opening },
       movementRow('Поступления', movements.filter((line) => line.group === 'income')),
-      movementRow('Расходы и выплаты', movements.filter((line) => line.group === 'expense')),
+      movementRow('Расходы и выплаты', movements.filter((line) => line.group === 'expense' && !line.isObligation)),
+      movementRow('Оплата обязательств', movements.filter((line) => line.isObligation)),
       movementRow(extraLabel, movements.filter((line) => line.group === extraGroup)),
       movementRow('Внутренние переводы', movements.filter((line) => line.group === 'transfer')),
     ],
@@ -115,13 +102,13 @@ function CashFlowSections({ report, obligations, available, onChanged }: {
   return (
     <div className="cash-flow-view">
       <div className="cash-flow-sections">
+        <CashFlowSection title="Общая сводка" rows={consolidated}
+          total={{ label: 'Доступно на конец', amount: safe.closing + bank.closing }} onInspect={setDetail} />
+        <CoverageSection report={obligations} available={available} />
         <CashFlowSection title="Сейф" rows={safe.rows} total={{ label: 'Остаток на конец', amount: safe.closing }}
           onInspect={setDetail} />
         <CashFlowSection title="Банк" rows={bank.rows} total={{ label: 'Остаток на конец', amount: bank.closing }}
           onInspect={setDetail} />
-        <CashFlowSection title="Общая сводка" rows={consolidated}
-          total={{ label: 'Доступно на конец', amount: safe.closing + bank.closing }} onInspect={setDetail} />
-        <CoverageSection report={obligations} available={available} />
       </div>
       <p className="muted cash-flow-note">Зачисления в банк учитываются по дате выписки. Для записей без неё используется дата подтверждения.</p>
       {detail?.lines && (
@@ -189,17 +176,21 @@ function CoverageSection({ report, available }: { report: ObligationsReport | nu
   const nextPayroll = plan.payrollDays.map((day) => dateInMonth(month, day)).find((date) => date >= today);
   const upcoming = plan.items.flatMap((item) => {
     const date = paymentDate(item, month);
-    return date ? [{ label: item.name, amount: item.amount, date }] : [];
+    if (!date) return [];
+    const paid = paidFor(report.payments, item.id, month);
+    return [{ label: item.name, amount: Math.max(0, item.amount - paid), paid, date }];
   }).sort((a, b) => a.date.localeCompare(b.date));
   const remaining = available - payroll - upcoming.reduce((sum, item) => sum + item.amount, 0);
   const rows = [
     { label: 'Доступно сейчас', amount: available },
     { label: 'Долг по зарплате', amount: payrollDebt, date: nextPayroll && shortDate(nextPayroll) },
     ...(payroll > payrollDebt ? [{ label: 'Остаток плана сверх долга', amount: payroll - payrollDebt }] : []),
-    ...upcoming.map((item) => ({ ...item, date: shortDate(item.date) })),
+    { label: 'Оплачено по плану без ФОТ', amount: upcoming.reduce((sum, item) => sum + item.paid, 0) },
+    { label: 'Осталось оплатить без ФОТ', amount: upcoming.reduce((sum, item) => sum + item.amount, 0) },
+    ...upcoming.map((item) => ({ ...item, label: `Остаток · ${item.label}`, date: shortDate(item.date) })),
   ];
 
-  return <CashFlowSection title="Обязательства" note="До конца месяца, по плану" rows={rows}
+  return <CashFlowSection title="Обязательства" note={`План на ${month.slice(5)}.${month.slice(0, 4)} · на сегодня`} rows={rows}
     total={{ label: remaining < 0 ? 'Дефицит' : 'После выплат', amount: remaining }} />;
 }
 
@@ -235,118 +226,6 @@ function CashFlowDetails({ detail, timeZone, onClose, onOpen }: {
           </tbody>
         </table>
       </div>
-    </section>
-  );
-}
-
-function periodQuery(from: string, to: string) {
-  const until = new Date(`${to}T00:00:00`);
-  until.setDate(until.getDate() + 1);
-  return new URLSearchParams({ from: new Date(`${from}T00:00:00`).toISOString(), until: until.toISOString() });
-}
-
-function useReport<T>(load: (query: URLSearchParams) => Promise<T>, from: string, to: string, valid: boolean) {
-  const { data, loading } = useLoad(async () => ({
-    from,
-    to,
-    rows: valid ? await load(periodQuery(from, to)) : null,
-  }), [from, to, valid, load]);
-  return { rows: data?.from === from && data.to === to ? data.rows : null, loading };
-}
-
-export function Ebitda() {
-  const { from, to, valid, fields } = usePeriod();
-  const { rows, loading } = useReport(api.ebitda, from, to, valid);
-  const [excluded, setExcluded] = useState<number[]>([]);
-  const revenue = rows?.filter((row) => row.isRevenue) ?? [];
-  const expenses = rows?.filter((row) => !row.isRevenue) ?? [];
-  const operating = expenses.filter((row) => row.categoryId === null || !excluded.includes(row.categoryId));
-  const adjustments = expenses.filter((row) => row.categoryId !== null && excluded.includes(row.categoryId));
-  const totalRevenue = revenue.reduce((total, row) => total + row.amount, 0);
-  const totalExpenses = operating.reduce((total, row) => total + row.amount, 0);
-  const result = totalRevenue - totalExpenses;
-  const margin = totalRevenue > 0
-    ? new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 }).format(result / totalRevenue)
-    : '—';
-
-  return (
-    <Panel title="EBITDA">
-      {fields}
-      {!valid ? <p>Укажите период.</p> : loading ? <p>Загружаю…</p> : !rows ? <p>Не удалось загрузить отчёт.</p> : (
-        <>
-          <div className="stat-grid ebitda-metrics">
-            <div className="stat ebitda-result">
-              <div className="stat-label">EBITDA</div>
-              <div className={`stat-value ${signClass(result)}`}>{formatMoney(result)} ₽</div>
-            </div>
-            <div className="stat">
-              <div className="stat-label">Маржа EBITDA</div>
-              <div className="stat-value">{margin}</div>
-            </div>
-            <div className="stat">
-              <div className="stat-label">Выручка</div>
-              <div className="stat-value">{formatMoney(totalRevenue)} ₽</div>
-            </div>
-            <div className="stat">
-              <div className="stat-label">Операционные расходы</div>
-              <div className="stat-value">{formatMoney(totalExpenses)} ₽</div>
-            </div>
-          </div>
-          {rows.length === 0 ? <p>За период нет выручки и расходов.</p> : (
-            <div className="ebitda-breakdown">
-              <EbitdaBreakdown title="Выручка по категориям" rows={revenue} total={totalRevenue} />
-              <EbitdaBreakdown title="Операционные расходы по категориям" rows={operating} total={totalExpenses} />
-            </div>
-          )}
-          {adjustments.length > 0 && (
-            <EbitdaBreakdown title="Исключено из EBITDA" rows={adjustments}
-              total={adjustments.reduce((total, row) => total + row.amount, 0)} />
-          )}
-          {expenses.some((row) => row.canExclude) && (
-            <details className="ebitda-settings">
-              <summary>Какие расходы входят в EBITDA</summary>
-              <p className="muted">Снимите отметку у процентов по займам, налога на прибыль и амортизации. Выбор действует до выхода из вкладки.</p>
-              {expenses.map(({ categoryId, category, canExclude }) => canExclude && categoryId !== null && (
-                <Checkbox key={categoryId}
-                  label={category ?? 'Без названия'}
-                  checked={!excluded.includes(categoryId)}
-                  onChange={(checked) => setExcluded((current) =>
-                    checked ? current.filter((value) => value !== categoryId) : [...current, categoryId])}
-                />
-              ))}
-            </details>
-          )}
-          <p className="muted">Выручка смены берётся по факту. Зарплата и зачёты недостач учитываются на дату смены.</p>
-        </>
-      )}
-    </Panel>
-  );
-}
-
-function EbitdaBreakdown({ title, rows, total }: {
-  title: string;
-  rows: { categoryId: number | null; category: string | null; amount: number }[];
-  total: number;
-}) {
-  return (
-    <section className="ebitda-section">
-      <h4>{title}</h4>
-      {rows.length === 0 ? <p className="muted">Нет начислений за период.</p> : (
-        <div className="table-scroll">
-          <table className="table" aria-label={title}>
-            <thead><tr><th scope="col">Категория</th><th scope="col" className="num">Сумма, ₽</th></tr></thead>
-            <tbody>
-              {rows.toSorted((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).map((row) => (
-                <tr key={row.categoryId ?? 'uncategorized'}>
-                  <td>{row.category ?? 'Без категории'}</td>
-                  <td className="num">{formatMoney(row.amount)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot><tr><th scope="row">Итого</th><td className="num"><strong>{formatMoney(total)}</strong></td></tr></tfoot>
-          </table>
-        </div>
-      )}
     </section>
   );
 }

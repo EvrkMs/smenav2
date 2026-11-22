@@ -16,3 +16,4 @@ src/Smena.Server/wwwroot/panel/
 src/Smena.Server/wwwroot/miniapp/
 # файлы фото (Photos:StoragePath по умолчанию)
 src/Smena.Server/data/
+.agents/

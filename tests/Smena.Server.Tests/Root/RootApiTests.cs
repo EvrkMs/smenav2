@@ -28,6 +28,43 @@ public sealed class RootApiTests(SmenaApp app) : IAsyncLifetime
     // ---- Вход ----
 
     [Fact]
+    public async Task Obligation_payment_is_assigned_once_without_posting_more_money()
+    {
+        using var root = await app.CreateRootClientAsync();
+        var month = new DateOnly(2026, 11, 1);
+        var rent = new { Id = Guid.CreateVersion7(), Name = "Аренда", Amount = 10000, DueDate = month, Monthly = true };
+        var initial = await GetAsync<JsonElement>(root, "/api/root/obligations");
+        var plan = new { Revision = initial.GetProperty("plan").GetProperty("revision").GetGuid(),
+            PayrollAmount = 0, PayrollDays = Array.Empty<int>(), Items = new[] { rent } };
+        using var saved = await root.PutAsJsonAsync(Url("/api/root/obligations"), plan, Json, Ct);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var id = await OkAsync(root, "/api/root/bank/expense",
+            new SafeMoveRequest(SystemCategories.BankObligation.Id, 4000, "Часть аренды"));
+        var url = Url($"/api/root/obligations/payments/{id}");
+        var link = new { ObligationId = rent.Id, Month = month, PreviousId = (Guid?)null, PreviousMonth = (DateOnly?)null };
+        using var assigned = await root.PutAsJsonAsync(url, link, Json, Ct);
+        using var repeated = await root.PutAsJsonAsync(url, link, Json, Ct);
+        using var stale = await root.PutAsJsonAsync(url, link with { Month = month.AddMonths(1) }, Json, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, assigned.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, repeated.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, stale.StatusCode);
+        var report = await GetAsync<JsonElement>(root, "/api/root/obligations");
+        var payment = Assert.Single(report.GetProperty("payments").EnumerateArray());
+        Assert.Equal(rent.Id, payment.GetProperty("obligationId").GetGuid());
+        Assert.Equal(4000, payment.GetProperty("amount").GetInt32());
+        var cashFlow = await GetAsync<JsonElement>(root,
+            "/api/root/reports/cash-flow?fromDay=2000-01-01&throughDay=2099-12-31");
+        var movement = Assert.Single(cashFlow.GetProperty("movements").EnumerateArray());
+        Assert.True(movement.GetProperty("isObligation").GetBoolean());
+        Assert.Equal(-4000, movement.GetProperty("amount").GetInt32());
+        Assert.Equal(1, await app.QueryDatabaseAsync(db => db.Operations.CountAsync(Ct)));
+        using var cancelled = await PostAsync(root, $"/api/root/operations/{id}/cancel", new CancelRequest("Отмена оплаты"));
+        Assert.True(cancelled.IsSuccessStatusCode);
+        var after = await GetAsync<JsonElement>(root, "/api/root/obligations");
+        Assert.Empty(after.GetProperty("payments").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Panel_api_requires_login_and_does_not_accept_a_cashier_token()
     {
         using var anonymous = app.CreateClient();

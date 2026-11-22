@@ -1,10 +1,3 @@
-.app-shell {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  height: 100dvh; /* мобильные браузеры: без отрыва контента адресной строкой */
-  background: var(--bg);
-}
 .raport-stack {
   display: flex;
   flex-direction: column;
@@ -25,24 +18,6 @@
   display: grid;
   grid-template-columns: 1fr 1fr 1fr; /* или ваш вариант */
   gap: 20px;
-}
-.app-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 22px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-.app-title {
-  font-family: var(--font-display);
-  font-size: 18px;
-  color: var(--text);
-}
-.app-header-right {
-  display: flex;
-  align-items: center;
-  gap: 14px;
 }
 .offline-badge {
   color: var(--brick);
@@ -66,61 +41,6 @@
 }
 .refresh-btn:hover:not(:disabled) { color: var(--text); border-color: var(--brass); }
 .refresh-btn:disabled { opacity: 0.5; cursor: default; }
-
-.app-body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-
-.tabs {
-  width: 190px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 16px 0;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
-}
-.tab {
-  background: transparent;
-  border: none;
-  border-left: 2px solid transparent;
-  color: var(--text-muted);
-  text-align: left;
-  padding: 11px 20px;
-  cursor: pointer;
-  font-size: 13.5px;
-  transition: color 0.1s ease, border-color 0.1s ease, background 0.1s ease;
-}
-.tab:hover { color: var(--text); background: var(--surface-raised); }
-.tab.active {
-  color: var(--text);
-  border-left-color: var(--brass);
-  background: var(--surface-raised);
-  font-weight: 500;
-}
-
-.report-tabs { display: flex; flex-direction: column; flex-shrink: 0; }
-.report-tab { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.report-tab::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  margin-right: 2px;
-  border-right: 1px solid currentColor;
-  border-bottom: 1px solid currentColor;
-  transform: rotate(45deg) translate(-1px, -1px);
-}
-.report-tab[aria-expanded="true"]::after { transform: rotate(225deg); }
-.report-tab-items:not([hidden]) { display: flex; flex-direction: column; }
-.report-tab-items .tab { padding-left: 36px; }
-
-.tab-content {
-  flex: 1;
-  overflow: auto;
-  padding: 26px 30px;
-}
 
 /* ---- Общие паттерны экранов ---- */
 
@@ -222,32 +142,6 @@
 }
 .table-remove:hover { color: var(--brick); }
 
-/* ---- Экран ввода токена и отказа в доступе ---- */
-
-.token-gate {
-  height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg);
-  padding: 24px;
-}
-.token-gate-card {
-  width: min(420px, 100%);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-panel);
-  padding: 26px 28px;
-}
-.token-gate-card h3 {
-  margin: 0 0 8px;
-  font-family: var(--font-display);
-  font-weight: 600;
-  font-size: 18px;
-}
-.token-gate-card .muted { margin: 0 0 18px; }
-
 /* ---- Отчёт смены: программы и проблемы расчёта ---- */
 
 .field-group-title {
@@ -276,24 +170,6 @@
 .hint { margin: -6px 0 14px; }
 
 /* ---- Панель root ---- */
-
-.token-gate {
-  height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg);
-  padding: 24px;
-}
-.token-gate-card {
-  width: min(380px, 100%);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-panel);
-  padding: 26px 28px;
-}
-.token-gate-card h3 { margin: 0 0 18px; font-family: var(--font-display); font-weight: 600; font-size: 18px; }
 
 .page-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 22px; align-items: start; }
 /* min-width: 0, чтобы панель с широкой таблицей не раздувала дорожку грида,
@@ -345,7 +221,7 @@
   padding: 15px 12px 0;
   background: var(--surface);
 }
-.cash-flow-section:nth-child(3) { background: var(--surface-sunken); }
+.cash-flow-section:first-child { background: var(--surface-sunken); }
 .cash-flow-section h4 {
   margin: 0 0 10px;
   font-family: var(--font-display);
@@ -370,7 +246,7 @@
 .cash-flow-figures tbody tr + tr { border-top: 1px solid var(--border); }
 .cash-flow-figures tfoot { border-top: 1px solid var(--border-strong); }
 .cash-flow-figures tfoot th, .cash-flow-figures tfoot td { font-weight: 600; padding-block: 12px; }
-.cash-flow-section:nth-child(3) tfoot td { color: var(--amber); }
+.cash-flow-section:first-child tfoot td { color: var(--amber); }
 .cash-flow-due { display: block; margin-top: 3px; font-size: 11px; }
 .cash-flow-inspect {
   padding: 0;
@@ -400,14 +276,15 @@
 .table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .table th {
   text-align: left;
-  font-weight: 500;
+  font-weight: 650;
   font-size: 12px;
   color: var(--text-muted);
-  padding: 0 10px 10px 0;
-  border-bottom: 1px solid var(--border-strong);
+  padding: 10px 12px;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
-.table td { padding: 10px 10px 10px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+.table td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .table tr:last-child td { border-bottom: none; }
 .table .num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .table tr.clickable { cursor: pointer; }
@@ -419,7 +296,35 @@
 .toolbar .field { margin-bottom: 0; min-width: 180px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .btn-small { padding: 5px 10px; font-size: 12.5px; }
-.inline-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.inline-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.inline-fields > .field { flex: 0 1 12rem; }
+.console-content > .club-settings {
+  display: grid;
+  gap: 14px;
+  max-inline-size: 42rem;
+}
+.club-fields > .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0;
+  padding-block: 7px;
+  border-bottom: 1px solid var(--border);
+}
+.club-fields > .field:last-child { border-bottom: 0; }
+.club-fields .field-label { font-size: 14px; color: var(--text); }
+.club-channel-fields { border: 0; padding: 0; margin: 0 0 12px; min-inline-size: 0; }
+.club-channel-fields + .club-channel-fields { border-top: 1px solid var(--border); padding-top: 4px; }
+.club-channel-fields legend { padding: 0 8px 0 0; font-weight: 650; color: var(--text-muted); }
+.club-fields .field-input { inline-size: 4.5rem; text-align: end; }
+.club-fields .club-field-amount { inline-size: 7rem; }
+.club-fields .club-field-id { inline-size: min(13rem, 48vw); }
+.club-fields .club-field-timezone { inline-size: min(14rem, 48vw); text-align: start; }
 .badge {
   display: inline-block;
   border: 1px solid var(--border-strong);
@@ -489,53 +394,8 @@
 }
 .detail-drawer h3 { margin: 0 0 4px; font-family: var(--font-display); font-weight: 600; font-size: 18px; }
 
-/* ---- Мобильная адаптация ----
-   Планшет по вертикали и узкие окна: навигация превращается в горизонтальную
-   ленту вкладок над контентом; контент по-прежнему скроллится внутри себя. */
-@media (max-width: 900px) {
-  .app-body { flex-direction: column; }
-  .token-gate { height: 100dvh; }
-
-  .tabs {
-    width: 100%;
-    flex-direction: row;
-    overflow-x: auto;
-    gap: 6px;
-    padding: 8px 10px;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-    scrollbar-width: thin;
-    -webkit-overflow-scrolling: touch;
-    align-items: flex-start;
-  }
-  .tab {
-    flex: 0 0 auto;
-    white-space: nowrap;
-    border: 1px solid var(--border-strong);
-    border-radius: 999px;
-    padding: 8px 14px;
-    font-size: 13px;
-  }
-  .tab.active {
-    border-color: var(--brass);
-    background: var(--brass-soft);
-  }
-  .report-tab-items { gap: 4px; padding-top: 4px; }
-  .report-tab-items .tab { padding: 6px 12px; }
-  .tab-content {
-    min-height: 0;
-    padding: 18px 20px;
-  }
-  .app-header { padding: 10px 16px; }
-}
-
 /* Телефон: экономные отступы, одна колонка, элементы на всю ширину. */
 @media (max-width: 640px) {
-  .app-header { padding: 10px 12px; gap: 8px; }
-  .app-header-right { gap: 8px; }
-  .app-title { font-size: 16px; }
-  .tab { padding: 7px 12px; font-size: 12.5px; }
-  .tab-content { padding: 14px; }
 
   .page-grid,
   .screen-grid,
@@ -551,12 +411,8 @@
   .toolbar { gap: 10px; margin-bottom: 12px; }
   .toolbar .field { flex: 1 1 100%; min-width: 0; }
 
-  .table { font-size: 13px; }
-  .table th { padding: 0 8px 8px 0; }
-  .table td { padding: 8px 8px 8px 0; }
 
   .detail-drawer { width: 100%; padding: 18px 16px; }
-  .token-gate { padding: 16px; }
 
   /* iOS Safari не приближает форму при фокусе, если текст в поле не меньше 16px */
   .field-input { font-size: 16px; }

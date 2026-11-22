@@ -1,0 +1,78 @@
+.overview-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.overview-workbench section {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.overview-workbench .overview-accounts {
+  grid-column: 1 / -1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.overview-workbench .overview-balance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 10px;
+}
+.overview-workbench .overview-balance-grid > div {
+  display: grid;
+  align-items: start;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.overview-balance-grid dt { color: var(--text-muted); font-size: 12px; }
+.overview-workbench .overview-balance-grid dd {
+  font-size: 19px;
+  font-weight: 650;
+  text-align: start;
+}
+.overview-workbench .overview-recent { background: transparent; }
+.overview-recent h2 { color: var(--text-muted); }
+.overview-workbench h2 { margin: 0 0 10px; font-size: 16px; }
+.overview-workbench ul,
+.overview-workbench dl { margin: 0; padding: 0; list-style: none; }
+.overview-workbench li + li,
+.overview-workbench dl > div + div { border-top: 1px solid var(--border); }
+.overview-workbench li a,
+.overview-workbench dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 10px 4px;
+}
+.overview-workbench li a { color: var(--text); text-decoration: none; }
+.overview-workbench li a:hover { background: var(--surface-raised); }
+.overview-workbench dd { margin: 0; }
+.overview-workbench dd,
+.overview-workbench strong { text-align: end; font-variant-numeric: tabular-nums; }
+.overview-inbox strong,
+.overview-all-shifts { color: var(--brass); }
+.overview-all-shifts { display: inline-block; padding: 8px 4px 0; }
+.overview-workbench p,
+.overview-workbench small { color: var(--text-muted); }
+.overview-workbench small { display: block; }
+.overview-workbench button {
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  cursor: pointer;
+}
+
+@media (max-width: 820px) {
+  .overview-workbench { grid-template-columns: minmax(0, 1fr); }
+}

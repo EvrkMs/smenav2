@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { api, type OperationDetail } from '../api/client';
-import { useCall, useLoad } from '../api/hooks';
-import { Button, Panel, Select, TextField } from '../components/ui/primitives';
-import { useToast } from '../components/ui/Toast';
-import { formatDateTime, formatMoney, formatSigned, signClass } from '../lib/format';
+import type { OperationDetail } from '../../api/contracts';
+import { ledgerApi } from '../../api/ledger';
+import { useCall, useLoad } from '../../api/hooks';
+import { Button, Panel, Select, TextField } from '../../components/ui/primitives';
+import { useToast } from '../../components/ui/Toast';
+import { formatDateTime, formatMoney, formatSigned, signClass } from '../../lib/format';
 
 /** Сервер отдаёт не больше 200 операций за раз; грузим порциями. */
 const PAGE_STEP = 50;
@@ -25,15 +26,14 @@ const typeOptions = [
 ] as const;
 
 /** Журнал операций: что происходило с деньгами, с возможностью отмены. */
-export default function Operations() {
+export default function Operations({ selectedId }: { selectedId?: string }) {
   const [type, setType] = useState('');
   const [status, setStatus] = useState<'all' | 'active' | 'cancelled'>('all');
   const [take, setTake] = useState(PAGE_STEP);
-  const [openId, setOpenId] = useState<string | null>(null);
 
   const { data, loading, reload } = useLoad(
     () =>
-      api.operations({
+      ledgerApi.operations({
         type: type || undefined,
         cancelled: status === 'all' ? undefined : status === 'cancelled',
         take,
@@ -52,95 +52,100 @@ export default function Operations() {
   };
 
   return (
-    <Panel title="Операции">
-      <div className="toolbar">
-        <Select label="Тип" value={type} onChange={(e) => changeType(e.target.value)}>
-          {typeOptions.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </Select>
-        <Select label="Состояние" value={status} onChange={(e) => changeStatus(e.target.value as typeof status)}>
-          <option value="all">Все</option>
-          <option value="active">Действующие</option>
-          <option value="cancelled">Отменённые</option>
-        </Select>
-      </div>
-
-      {!data ? (
-        <p className="muted">{loading ? 'Загружаю…' : 'Нет данных.'}</p>
-      ) : data.length === 0 ? (
-        <p className="muted">Операций нет.</p>
-      ) : (
-        <>
-          <div className="table-scroll">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Когда</th>
-                  <th>Операция</th>
-                  <th>Что</th>
-                  <th className="num">Сумма</th>
-                  <th>Кто</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((o) => (
-                  <tr key={o.id} className={`clickable ${o.isCancelled ? 'dimmed' : ''}`} onClick={() => setOpenId(o.id)}>
-                    <td className="tabular">{formatDateTime(o.occurredAt)}</td>
-                    <td><Button variant="ghost" className="btn-small" onClick={(event) => {
-                      event.stopPropagation();
-                      setOpenId(o.id);
-                    }}>{o.typeName}</Button></td>
-                    <td>
-                      {o.lines.length === 1 ? o.lines[0].note : `${o.lines.length} движений`}
-                      {o.comment && <div className="muted">{o.comment}</div>}
-                    </td>
-                    <td className="num">{o.lines.length === 1 ? formatMoney(o.lines[0].amount) : '—'}</td>
-                    <td>{o.actorName}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+    <div className={selectedId ? 'shift-workspace shift-workspace-selected' : 'shift-workspace'}>
+      <div className="operation-index">
+        <Panel title="Журнал">
+          <div className="toolbar">
+            <Select label="Тип" value={type} onChange={(e) => changeType(e.target.value)}>
+              {typeOptions.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            <Select label="Состояние" value={status} onChange={(e) => changeStatus(e.target.value as typeof status)}>
+              <option value="all">Все</option>
+              <option value="active">Действующие</option>
+              <option value="cancelled">Отменённые</option>
+            </Select>
           </div>
-          {data.length === take && take < MAX_TAKE && (
-            <Button
-              className="btn-small"
-              disabled={loading}
-              onClick={() => setTake((value) => Math.min(value + PAGE_STEP, MAX_TAKE))}
-            >
-              {loading ? 'Загружаю…' : 'Показать ещё'}
-            </Button>
-          )}
-        </>
-      )}
 
-      {openId && (
-        <OperationDrawer
-          id={openId}
-          onClose={() => setOpenId(null)}
-          onChanged={() => {
-            setOpenId(null);
-            reload();
-          }}
-        />
+          {!data ? (
+            loading ? <p className="muted">Загружаю…</p> : <Button onClick={reload}>Повторить загрузку</Button>
+          ) : data.length === 0 ? (
+            <p className="muted">Операций нет.</p>
+          ) : (
+            <>
+              <ul className="operation-ledger">
+                {data.map((operation) => {
+                  const line = operation.lines.length === 1 ? operation.lines[0] : null;
+                  return (
+                    <li key={operation.id}>
+                      <a href={`#operations/${operation.id}`} aria-current={selectedId === operation.id ? 'true' : undefined}>
+                        <div>
+                          <strong>{operation.typeName}</strong>
+                          <div>{[line?.note ?? `${operation.lines.length} движений`, operation.comment].filter(Boolean).join(' · ')}</div>
+                          <small>{formatDateTime(operation.occurredAt)} · {operation.actorName}</small>
+                        </div>
+                        <div className="operation-ledger-value">
+                          {line && <strong>{formatMoney(line.amount)} ₽</strong>}
+                          {operation.isCancelled && <small>Отменена</small>}
+                        </div>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+              {data.length === take && take < MAX_TAKE && (
+                <Button
+                  className="btn-small"
+                  disabled={loading}
+                  onClick={() => setTake((value) => Math.min(value + PAGE_STEP, MAX_TAKE))}
+                >
+                  {loading ? 'Загружаю…' : 'Показать ещё'}
+                </Button>
+              )}
+            </>
+          )}
+
+        </Panel>
+      </div>
+      {selectedId && (
+        <div className="shift-record">
+          <a className="console-back" href="#operations">К списку операций</a>
+          <Panel>
+            <OperationDetails key={selectedId} id={selectedId} onChanged={() => {
+              reload();
+              window.location.hash = 'operations';
+            }} />
+          </Panel>
+        </div>
       )}
-    </Panel>
+    </div>
   );
 }
 
 export function OperationDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+  return (
+    <div className="detail-backdrop" onClick={onClose}>
+      <div className="detail-drawer" onClick={(event) => event.stopPropagation()}>
+        <OperationDetails id={id} onClose={onClose} onChanged={onChanged} />
+      </div>
+    </div>
+  );
+}
+
+export function OperationDetails({ id, onClose, onChanged }: { id: string; onClose?: () => void; onChanged: () => void }) {
   const call = useCall();
   const toast = useToast();
-  const { data } = useLoad(() => api.operation(id), [id]);
+  const { data, loading, reload } = useLoad(() => ledgerApi.operation(id), [id]);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
   const cancel = async () => {
     if (!reason.trim()) return toast('error', 'Укажите причину отмены.');
     setBusy(true);
-    const result = await call(api.cancelOperation(id, reason).then(() => true));
+    const result = await call(ledgerApi.cancelOperation(id, reason).then(() => true));
     setBusy(false);
     if (result) {
       toast('success', 'Операция отменена.');
@@ -149,16 +154,15 @@ export function OperationDrawer({ id, onClose, onChanged }: { id: string; onClos
   };
 
   return (
-    <div className="detail-backdrop" onClick={onClose}>
-      <div className="detail-drawer" onClick={(e) => e.stopPropagation()}>
+    <>
         <div className="detail-drawer-header">
           <h3>{data?.typeName ?? 'Подробности'}</h3>
-          <Button type="button" variant="ghost" className="detail-drawer-close" aria-label="Закрыть" onClick={onClose}>
+          {onClose && <Button type="button" variant="ghost" className="detail-drawer-close" aria-label="Закрыть" onClick={onClose}>
             <span aria-hidden="true">×</span>
-          </Button>
+          </Button>}
         </div>
         {!data ? (
-          <p className="muted">Загружаю…</p>
+          loading ? <p className="muted">Загружаю…</p> : <Button onClick={reload}>Повторить загрузку</Button>
         ) : (
           <>
             <p className="muted">
@@ -210,8 +214,7 @@ export function OperationDrawer({ id, onClose, onChanged }: { id: string; onClos
             )}
           </>
         )}
-      </div>
-    </div>
+    </>
   );
 }
 
@@ -229,7 +232,7 @@ function ExpenseCategoryEditor({ id, category, onChanged }: {
 
   const save = async () => {
     setBusy(true);
-    const saved = await call(api.changeExpenseCategory(id, Number(categoryId)).then(() => true));
+    const saved = await call(ledgerApi.changeExpenseCategory(id, Number(categoryId)).then(() => true));
     setBusy(false);
     if (saved) {
       toast('success', 'Категория изменена.');
@@ -342,8 +345,8 @@ function ShiftBlock({ shift }: { shift: NonNullable<OperationDetail['shift']> })
         <div className="photo-grid">
           {shift.photos.map((photo, i) => (
             // Снимок открывается в новой вкладке в полном размере; cookie панели уходит с запросом сама.
-            <a key={photo.id} className="photo-card" href={`/api/root/photos/${photo.id}`} target="_blank" rel="noreferrer">
-              <img src={`/api/root/photos/${photo.id}`} alt={`Фото ${i + 1}`} loading="lazy" />
+            <a key={photo.id} className="photo-card" href={ledgerApi.photoUrl(photo.id)} target="_blank" rel="noreferrer">
+              <img src={ledgerApi.photoUrl(photo.id)} alt={`Фото ${i + 1}`} loading="lazy" />
               <span className={photo.isStale ? 'value-negative' : 'muted'}>
                 {photo.pastedAtCashier
                   ? `Вставлено с кассы ${formatPhotoTime(photo.uploadedAt)}`

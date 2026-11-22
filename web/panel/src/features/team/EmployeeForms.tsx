@@ -1,81 +1,13 @@
 import { useState } from 'react';
-import { api, type Employee } from '../api/client';
-import { useCall, useLoad, useRequestKey } from '../api/hooks';
-import { Button, Checkbox, NumberField, Panel, Select, TextField } from '../components/ui/primitives';
-import { useConfirm } from '../components/ui/ConfirmDialog';
-import { useToast } from '../components/ui/Toast';
-import { formatMoney, parseIntSafe, parseOptionalNumber } from '../lib/format';
+import type { Employee } from '../../api/contracts';
+import { teamApi } from '../../api/team';
+import { useCall, useRequestKey } from '../../api/hooks';
+import { Button, Checkbox, NumberField, Panel, Select, TextField } from '../../components/ui/primitives';
+import { useConfirm } from '../../components/ui/ConfirmDialog';
+import { useToast } from '../../components/ui/Toast';
+import { formatMoney, parseIntSafe, parseOptionalNumber } from '../../lib/format';
 
-type Action = 'payout' | 'fine' | 'bonus' | 'edit';
-
-/** Сотрудники: список с балансами, добавление, правка, выплаты, штрафы и премии. */
-export default function Employees() {
-  const { data, loading, reload } = useLoad(() => api.employees(), []);
-  const [selected, setSelected] = useState<{ employee: Employee; action: Action } | null>(null);
-
-  return (
-    <div className="page-wide">
-      <Panel title="Сотрудники">
-        {!data ? (
-          <p className="muted">{loading ? 'Загружаю…' : 'Нет данных.'}</p>
-        ) : data.length === 0 ? (
-          <p className="muted">Сотрудников пока нет. Добавьте первого ниже.</p>
-        ) : (
-          <div className="table-scroll">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Имя</th>
-                  <th className="num">Баланс, ₽</th>
-                  <th className="num">Ставка, ₽/ч</th>
-                  <th>Telegram</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((e) => (
-                  <tr key={e.id}>
-                    <td>
-                      {e.name}
-                      {!e.isActive && <span className="badge">отключён</span>}
-                    </td>
-                    <td className={`num ${e.balance < 0 ? 'value-negative' : ''}`}>{formatMoney(e.balance)}</td>
-                    <td className="num">{e.hourlyRate}</td>
-                    <td className="tabular muted">
-                      {e.telegramId}
-                      {e.telegramUsername && ` · @${e.telegramUsername}`}
-                      {e.salaryThreadId !== null && ` · тема ${e.salaryThreadId}`}
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        {(['payout', 'bonus', 'fine', 'edit'] as const).map((action) => (
-                          <Button key={action} variant="ghost" className="btn-small" onClick={() => setSelected({ employee: e, action })}>
-                            {{ payout: 'Выплата', bonus: 'Премия', fine: 'Штраф', edit: 'Изменить' }[action]}
-                          </Button>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
-
-      <div className="page-grid">
-        {selected?.action === 'payout' && <PayoutForm key={selected.employee.id} employee={selected.employee} onDone={reload} />}
-        {(selected?.action === 'fine' || selected?.action === 'bonus') && (
-          <AdjustForm key={selected.employee.id + selected.action} employee={selected.employee} kind={selected.action} onDone={reload} />
-        )}
-        {selected?.action === 'edit' && <EditForm key={selected.employee.id} employee={selected.employee} onDone={reload} />}
-        <AddForm onDone={reload} />
-      </div>
-    </div>
-  );
-}
-
-function PayoutForm({ employee, onDone }: { employee: Employee; onDone: () => void }) {
+export function PayoutForm({ employee, onDone }: { employee: Employee; onDone: () => void }) {
   const call = useCall();
   const toast = useToast();
   const confirm = useConfirm();
@@ -105,7 +37,7 @@ function PayoutForm({ employee, onDone }: { employee: Employee; onDone: () => vo
     if (!ok) return;
 
     setBusy(true);
-    const result = await call(api.payout(request, key));
+    const result = await call(teamApi.payout(request, key));
     setBusy(false);
     if (result) {
       toast('success', 'Выплата проведена.');
@@ -141,7 +73,7 @@ function PayoutForm({ employee, onDone }: { employee: Employee; onDone: () => vo
   );
 }
 
-function AdjustForm({ employee, kind, onDone }: { employee: Employee; kind: 'fine' | 'bonus'; onDone: () => void }) {
+export function AdjustForm({ employee, kind, onDone }: { employee: Employee; kind: 'fine' | 'bonus'; onDone: () => void }) {
   const call = useCall();
   const toast = useToast();
   const [amount, setAmount] = useState('');
@@ -157,7 +89,7 @@ function AdjustForm({ employee, kind, onDone }: { employee: Employee; kind: 'fin
     if (!request.comment) return toast('error', 'Укажите, за что.');
 
     setBusy(true);
-    const result = await call(kind === 'fine' ? api.fine(request, key) : api.bonus(request, key));
+    const result = await call(kind === 'fine' ? teamApi.fine(request, key) : teamApi.bonus(request, key));
     setBusy(false);
     if (result) {
       toast('success', `${title}: проведено.`);
@@ -179,7 +111,7 @@ function AdjustForm({ employee, kind, onDone }: { employee: Employee; kind: 'fin
   );
 }
 
-function EditForm({ employee, onDone }: { employee: Employee; onDone: () => void }) {
+export function EditForm({ employee, onDone }: { employee: Employee; onDone: () => void }) {
   const call = useCall();
   const toast = useToast();
   const [name, setName] = useState(employee.name);
@@ -191,7 +123,7 @@ function EditForm({ employee, onDone }: { employee: Employee; onDone: () => void
   const submit = async () => {
     setBusy(true);
     const result = await call(
-      api
+      teamApi
         .updateEmployee(employee.id, {
           name: name.trim(),
           hourlyRate: parseIntSafe(rate),
@@ -221,7 +153,7 @@ function EditForm({ employee, onDone }: { employee: Employee; onDone: () => void
   );
 }
 
-function AddForm({ onDone }: { onDone: () => void }) {
+export function AddForm({ onDone }: { onDone: () => void }) {
   const call = useCall();
   const toast = useToast();
   const [name, setName] = useState('');
@@ -235,7 +167,7 @@ function AddForm({ onDone }: { onDone: () => void }) {
 
     setBusy(true);
     const result = await call(
-      api.createEmployee({ telegramId: Number(telegramId), name: name.trim(), hourlyRate: parseIntSafe(rate), salaryThreadId: null }),
+      teamApi.createEmployee({ telegramId: Number(telegramId), name: name.trim(), hourlyRate: parseIntSafe(rate), salaryThreadId: null }),
     );
     setBusy(false);
     if (result) {

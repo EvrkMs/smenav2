@@ -18,8 +18,8 @@
   animation: toast-in 0.15s ease;
 }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-.toast-success { background: #1c2b22; border-color: var(--moss); color: #cfe8d8; }
-.toast-error { background: #2b1c1c; border-color: var(--brick); color: #f0d3cb; }
+.toast-success { background: var(--surface); border-color: var(--moss); color: var(--moss); }
+.toast-error { background: var(--danger-soft); border-color: var(--brick); color: var(--brick); }
 .toast-info { background: var(--surface-raised); color: var(--text); }
 
 /* Телефон: уведомления на всю ширину снизу, чтобы длинный текст не тёк за экран. */
