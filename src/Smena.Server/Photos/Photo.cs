@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -96,30 +97,34 @@ public sealed class Photo
     public bool PastedAtCashier { get; private set; }
 
     internal static Photo Create(
-        Guid id,
         Guid sessionId,
         byte[] sha256,
-        string path,
         int bytes,
         int width,
         int height,
         DateTimeOffset? takenAt,
         bool isStale,
         DateTimeOffset uploadedAt,
-        bool pastedAtCashier) => new()
+        bool pastedAtCashier)
     {
-        Id = id,
-        SessionId = sessionId,
-        Sha256 = sha256,
-        Path = path,
-        Bytes = bytes,
-        Width = width,
-        Height = height,
-        TakenAt = takenAt?.ToUniversalTime(),
-        IsStale = isStale,
-        UploadedAt = uploadedAt.ToUniversalTime(),
-        PastedAtCashier = pastedAtCashier,
-    };
+        var id = Guid.CreateVersion7();
+        var uploadedAtUtc = uploadedAt.UtcDateTime;
+        return new Photo
+        {
+            Id = id,
+            SessionId = sessionId,
+            Sha256 = sha256,
+            // Разбивка по месяцу сохраняет существующую структуру хранилища.
+            Path = string.Create(CultureInfo.InvariantCulture, $"{uploadedAtUtc:yyyy/MM}/{id:N}.jpg"),
+            Bytes = bytes,
+            Width = width,
+            Height = height,
+            TakenAt = takenAt?.ToUniversalTime(),
+            IsStale = isStale,
+            UploadedAt = uploadedAt.ToUniversalTime(),
+            PastedAtCashier = pastedAtCashier,
+        };
+    }
 
     internal void AttachTo(Guid shiftId) => ShiftId = shiftId;
 }

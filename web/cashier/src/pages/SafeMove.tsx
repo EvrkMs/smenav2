@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { getCategories, safeExpense, safeIncome, type Category } from '../api/client';
+import { getAttributes, safeExpense, safeIncome, type Category } from '../api/client';
 import { useCall, useRequestKey } from '../api/hooks';
-import { Button, NumberField, Panel, Select, TextField } from '../components/ui/primitives';
+import { Button, Checkbox, NumberField, Panel, Select, TextField } from '../components/ui/primitives';
 import { useConfirm } from '../components/ui/ConfirmDialog';
 import { useToast } from '../components/ui/Toast';
 import { setSafe, useSafe } from '../lib/appData';
@@ -28,11 +28,6 @@ const texts = {
   },
 } as const;
 
-/**
- * Приход в сейф и расход из сейфа — одна форма. Администратор выбирает
- * категорию; куда идут деньги с другой стороны (банк, расходы, выручка),
- * определяет сама категория на сервере.
- */
 export default function SafeMove({ direction }: Props) {
   const toast = useToast();
   const confirm = useConfirm();
@@ -41,19 +36,18 @@ export default function SafeMove({ direction }: Props) {
   const text = texts[direction];
 
   const [categories, setCategories] = useState<Category[]>([]);
-  const [categoryId, setCategoryId] = useState('');
+  const [attributeId, setAttributeId] = useState('');
+  const [transfer, setTransfer] = useState(false);
   const [amount, setAmount] = useState('');
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Категории меняет только root, поэтому достаточно загрузить их при открытии
-  // вкладки; при сбое связи повторяем, пока список не придёт.
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
 
     const load = () => {
-      getCategories(direction === 'income' ? 'safeIncome' : 'safeExpense')
+      getAttributes(direction === 'income' ? 'incomeAttribute' : 'expenseAttribute')
         .then((list) => {
           if (!cancelled) setCategories(list);
         })
@@ -69,20 +63,20 @@ export default function SafeMove({ direction }: Props) {
     };
   }, [direction]);
 
-  const category = categories.find((c) => String(c.id) === categoryId);
+  const attribute = categories.find((c) => String(c.id) === attributeId);
   const value = parseIntSafe(amount);
+  const transferLabel = direction === 'income' ? 'Перевод из банка в сейф' : 'Перевод из сейфа в банк';
 
-  const request = { categoryId: category?.id ?? 0, amount: value, comment: comment.trim() || null };
-  const [requestKey, renewRequestKey] = useRequestKey(request);
+  const request = { attributeId: transfer ? null : attribute?.id ?? null, transfer, amount: value, comment: comment.trim() || null };
+  const [requestKey, renewRequestKey] = useRequestKey({ direction, ...request });
 
   const handleSubmit = async () => {
-    if (!category) return toast('error', 'Выберите категорию.');
     if (value <= 0) return toast('error', 'Введите сумму больше нуля.');
-    if (category.commentRequired && !request.comment) return toast('error', 'Укажите комментарий: на что потрачено.');
 
     const ok = await confirm({
       title: text.title,
-      message: text.confirm(formatMoney(value), category.name) + (request.comment ? `\n${request.comment}` : ''),
+      message: text.confirm(formatMoney(value), transfer ? transferLabel : attribute?.name ?? 'Остальное') +
+        (request.comment ? `\n${request.comment}` : ''),
       danger: direction === 'expense',
       confirmLabel: text.submit,
     });
@@ -98,8 +92,12 @@ export default function SafeMove({ direction }: Props) {
     setSafe(result.safeBalance);
     setAmount('');
     setComment('');
+    setAttributeId('');
+    setTransfer(false);
     renewRequestKey();
   };
+
+  const opex = categories.filter((category) => category.isOpex);
 
   return (
     <div className="screen-grid screen-grid-single">
@@ -108,18 +106,24 @@ export default function SafeMove({ direction }: Props) {
           Сейчас в сейфе: {safe === null ? '—' : formatMoney(safe)} ₽
         </p>
 
-        <Select label="Категория" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-          <option value="">— выберите —</option>
-          {categories.map((c) => (
+        <Checkbox label={transferLabel} checked={transfer} onChange={setTransfer} />
+        {!transfer && <Select label="Атрибут" value={attributeId} onChange={(e) => setAttributeId(e.target.value)}>
+          <option value="">Остальное</option>
+          {opex.length > 0 && (
+            <optgroup label="Операционка (OPEX)">
+              {opex.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+            </optgroup>
+          )}
+          {categories.filter((category) => !category.isOpex).map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
           ))}
-        </Select>
+        </Select>}
 
         <NumberField label={text.amount} value={amount} maxDigits={6} onValueChange={setAmount} />
         <TextField
-          label={category?.commentRequired ? 'Комментарий' : 'Комментарий (необязательно)'}
+          label="Комментарий (необязательно)"
           value={comment}
           onChange={(e) => setComment(e.target.value)}
         />

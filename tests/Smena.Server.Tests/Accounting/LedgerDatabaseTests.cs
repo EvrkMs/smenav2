@@ -191,7 +191,7 @@ public sealed class LedgerDatabaseTests(SmenaApp app) : IAsyncLifetime
     [InlineData("INSERT INTO accounts (kind_id, name) VALUES (1, 'Второй сейф')", "ux_accounts_system_kind")]
     [InlineData("INSERT INTO accounts (kind_id, name) VALUES (4, 'Сотрудник без сотрудника')", "ck_accounts_employee")]
     [InlineData("INSERT INTO accounts (kind_id, name) VALUES (99, 'Неизвестный вид')", "fk_accounts_account_kind_row_kind_id")]
-    [InlineData("INSERT INTO employees (id, telegram_id, name, hourly_rate, is_active) VALUES (gen_random_uuid(), 5, 'А', -1, true)", "ck_employees_hourly_rate")]
+    [InlineData("INSERT INTO employees (id, telegram_id, name, hourly_rate, is_active) VALUES ('019aa35a-0000-7000-8000-000000000001', 5, 'А', -1, true)", "ck_employees_hourly_rate")]
     public async Task Invalid_accounts_and_employees_are_rejected(string sql, string constraint)
     {
         var error = await Assert.ThrowsAsync<PostgresException>(() =>

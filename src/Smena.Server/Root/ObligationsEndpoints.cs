@@ -27,9 +27,11 @@ internal static class ObligationsEndpoints
     }
 
     private static IQueryable<AccountMovement> Expenses(SmenaDbContext db) =>
-        db.AccountMovements.Where(entry => !entry.IsCancelled &&
-            (entry.CategoryId == SystemCategories.SafeObligation.Id && entry.OperationType == OperationType.SafeExpense ||
-             entry.CategoryId == SystemCategories.BankObligation.Id && entry.OperationType == OperationType.BankExpense));
+        db.AccountMovements.Where(entry => !entry.IsCancelled && entry.SignedAmount < 0
+            && (entry.AccountKind == AccountKind.Safe && entry.OperationType == OperationType.SafeExpense
+                || entry.AccountKind == AccountKind.Bank && entry.OperationType == OperationType.BankExpense)
+            && db.AccountMovements.Any(counter => counter.TransactionId == entry.TransactionId
+                && counter.AccountKind == AccountKind.Expense));
 
     private static bool IsScheduled(PlannedObligation item, DateOnly month)
     {
@@ -42,7 +44,7 @@ internal static class ObligationsEndpoints
     {
         await using var transaction = await ledger.BeginAsync(cancellationToken);
         if (!await Expenses(db).AnyAsync(entry => entry.OperationId == id, cancellationToken))
-            return RootEndpoints.Rejected("Выберите действующий расход категории «Обязательство».");
+            return RootEndpoints.Rejected("Выберите действующий расход из сейфа или с банковского счёта.");
 
         var operation = await db.Operations.SingleAsync(op => op.Id == id, cancellationToken);
         if (operation.ObligationId == link.ObligationId && operation.ObligationMonth == link.Month)
@@ -86,7 +88,7 @@ internal static class ObligationsEndpoints
         var payments = await (from entry in Expenses(db)
             join op in db.Operations on entry.OperationId equals op.Id
             orderby entry.OccurredAt descending, op.Id
-            select new { entry.OperationId, entry.OccurredAt, entry.Comment, entry.Amount,
+            select new { entry.OperationId, entry.OccurredAt, entry.Comment, entry.Amount, Category = entry.Note,
                 IsSafe = entry.AccountKind == AccountKind.Safe, op.ObligationId, Month = op.ObligationMonth })
             .ToListAsync(cancellationToken);
         return TypedResults.Ok(new

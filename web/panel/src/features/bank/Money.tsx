@@ -4,7 +4,7 @@ import { bankApi } from '../../api/bank';
 import { configurationApi } from '../../api/configuration';
 import { dashboardApi } from '../../api/dashboard';
 import { useCall, useLoad, useRequestKey } from '../../api/hooks';
-import { Button, NumberField, Panel, Select, TextField } from '../../components/ui/primitives';
+import { Button, Checkbox, NumberField, Panel, Select, TextField } from '../../components/ui/primitives';
 import { useConfirm } from '../../components/ui/ConfirmDialog';
 import { useToast } from '../../components/ui/Toast';
 import { formatMoney, parseIntSafe } from '../../lib/format';
@@ -69,26 +69,30 @@ function BankMove({ direction, categories, onDone }: {
   const call = useCall();
   const toast = useToast();
   const confirm = useConfirm();
-  const [categoryId, setCategoryId] = useState('');
+  const [attributeId, setAttributeId] = useState('');
+  const [transfer, setTransfer] = useState(false);
   const [amount, setAmount] = useState('');
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const kind = direction === 'income' ? 'BankIncome' : 'BankExpense';
-  const options = categories.filter((c) => c.kind === kind && !c.isArchived && c.counterAccount !== null);
-  const category = options.find((c) => String(c.id) === categoryId);
+  const kind = direction === 'income' ? 'Revenue' : 'Expense';
+  const options = categories.filter((c) => c.kind === kind && c.canAssign);
+  const opex = options.filter((category) => category.isOpex);
+  const attribute = options.find((c) => String(c.id) === attributeId);
   const title = direction === 'income' ? 'Приход на банк' : 'Расход с банка';
+  const transferLabel = direction === 'income' ? 'Перевод из сейфа в банк' : 'Перевод из банка в сейф';
 
-  const request = { categoryId: category?.id ?? 0, amount: parseIntSafe(amount), comment: comment.trim() || null };
+  const request = { attributeId: transfer ? null : attribute?.id ?? null, transfer,
+    amount: parseIntSafe(amount), comment: comment.trim() || null };
   const [key, renew] = useRequestKey({ direction, ...request });
 
   const submit = async () => {
-    if (!category) return toast('error', 'Выберите категорию.');
     if (request.amount <= 0) return toast('error', 'Введите сумму больше нуля.');
 
     const ok = await confirm({
       title,
-      message: `${formatMoney(request.amount)} ₽ — ${category.name}` + (request.comment ? `\n${request.comment}` : ''),
+      message: `${formatMoney(request.amount)} ₽ — ${transfer ? transferLabel : attribute?.name ?? 'Остальное'}` +
+        (request.comment ? `\n${request.comment}` : ''),
       danger: direction === 'expense',
     });
     if (!ok) return;
@@ -100,6 +104,8 @@ function BankMove({ direction, categories, onDone }: {
       toast('success', 'Проведено.');
       setAmount('');
       setComment('');
+      setAttributeId('');
+      setTransfer(false);
       renew();
       onDone();
     }
@@ -107,27 +113,27 @@ function BankMove({ direction, categories, onDone }: {
 
   return (
     <Panel title={title}>
-      {options.length === 0 ? (
-        <p className="muted">
-          Нет категорий. Создайте категорию {direction === 'income' ? 'прихода' : 'расхода'} банка на вкладке «Категории».
-        </p>
-      ) : (
-        <>
-          <Select label="Категория" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-            <option value="">— выберите —</option>
-            {options.map((c) => (
+      <Checkbox label={transferLabel} checked={transfer} onChange={setTransfer} />
+      {!transfer && (
+          <Select label="Атрибут" value={attributeId} onChange={(e) => setAttributeId(e.target.value)}>
+            <option value="">Остальное</option>
+            {opex.length > 0 && (
+              <optgroup label="Операционка (OPEX)">
+                {opex.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+              </optgroup>
+            )}
+            {options.filter((category) => !category.isOpex).map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
             ))}
           </Select>
-          <NumberField label="Сумма, ₽" value={amount} maxDigits={8} onValueChange={setAmount} />
-          <TextField label="Комментарий" value={comment} onChange={(e) => setComment(e.target.value)} />
-          <Button variant={direction === 'expense' ? 'danger' : 'primary'} disabled={busy} onClick={submit}>
-            {busy ? 'Провожу…' : 'Провести'}
-          </Button>
-        </>
       )}
+      <NumberField label="Сумма, ₽" value={amount} maxDigits={8} onValueChange={setAmount} />
+      <TextField label="Комментарий (необязательно)" value={comment} onChange={(e) => setComment(e.target.value)} />
+      <Button variant={direction === 'expense' ? 'danger' : 'primary'} disabled={busy} onClick={submit}>
+        {busy ? 'Провожу…' : 'Провести'}
+      </Button>
     </Panel>
   );
 }

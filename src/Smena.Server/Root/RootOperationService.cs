@@ -182,21 +182,34 @@ public sealed class RootOperationService(
     /// он должен клубу.
     /// </summary>
     public Task<CashOperationResult> OpeningAsync(
-        OpeningTarget target,
-        Guid? employeeId,
-        int amount,
-        string? comment,
+        OpeningRequest request,
         Guid idempotencyKey,
         Actor actor,
         CancellationToken cancellationToken) =>
-        RunAsync(idempotencyKey, comment, commentRequired: false, actor, cancellationToken, async () =>
+        RunAsync(idempotencyKey, request.Comment, commentRequired: false, actor, cancellationToken, async () =>
         {
+            var (target, employeeId, amount, _, date) = request;
             var magnitude = target == OpeningTarget.Employee ? Math.Abs((long)amount) : amount;
             if (magnitude is <= 0 or > CashRules.MaxAmount)
             {
                 return target == OpeningTarget.Employee
                     ? $"Сумма должна быть ненулевой и не больше {CashRules.MaxAmount} по модулю."
                     : $"Сумма должна быть от 1 до {CashRules.MaxAmount}.";
+            }
+
+            DateTimeOffset? occurredAt = null;
+            if (date is { } day)
+            {
+                var settings = await db.ClubSettings.AsNoTracking().SingleAsync(cancellationToken);
+                var zone = settings.GetTimeZone();
+                var localStart = day.ToDateTime(TimeOnly.MinValue);
+                if (day == DateOnly.MinValue || day > DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time.GetUtcNow(), zone).DateTime)
+                    || zone.IsInvalidTime(localStart))
+                {
+                    return "Укажите допустимую дату остатка, не позже сегодняшней даты клуба.";
+                }
+
+                occurredAt = TimeZoneInfo.ConvertTimeToUtc(localStart, zone);
             }
 
             switch (target)
@@ -206,7 +219,7 @@ public sealed class RootOperationService(
                         amount,
                         Leg.Increase(SystemAccounts.Safe, SystemCategories.SafeOpening),
                         Leg.Increase(SystemAccounts.Opening),
-                        "Стартовый остаток сейфа"));
+                        "Стартовый остаток сейфа")) with { OccurredAt = occurredAt };
 
                 case OpeningTarget.Bank:
                     // Запись ожидания не создаётся: эти деньги уже лежат на счёте.
@@ -214,7 +227,7 @@ public sealed class RootOperationService(
                         amount,
                         Leg.Increase(SystemAccounts.Bank, SystemCategories.BankOpening),
                         Leg.Increase(SystemAccounts.Opening),
-                        "Стартовый остаток банка"));
+                        "Стартовый остаток банка")) with { OccurredAt = occurredAt };
 
                 case OpeningTarget.Employee:
                     if (employeeId is not { } id || await FindEmployeeAsync(id, cancellationToken) is not { } employee)
@@ -231,7 +244,7 @@ public sealed class RootOperationService(
                         (int)magnitude,
                         own,
                         Leg.Balancing(own, SystemAccounts.Opening),
-                        $"Стартовый остаток: {employee.Name}"));
+                        $"Стартовый остаток: {employee.Name}")) with { OccurredAt = occurredAt };
 
                 default:
                     return "Неизвестный вид остатка.";
@@ -277,7 +290,7 @@ public sealed class RootOperationService(
 
         var operation = ledger.Post(new OperationDraft(
             built.Type,
-            time.GetUtcNow(),
+            built.OccurredAt ?? time.GetUtcNow(),
             actor,
             built.Transactions!,
             comment?.Trim() ?? string.Empty,
@@ -306,7 +319,8 @@ public sealed class RootOperationService(
 
     private readonly record struct EmployeeRef(string Name, AccountRef Account);
 
-    private readonly record struct BuildResult(OperationType Type, TransactionDraft[]? Transactions, string? Error)
+    private readonly record struct BuildResult(OperationType Type, TransactionDraft[]? Transactions, string? Error,
+        DateTimeOffset? OccurredAt = null)
     {
         public static implicit operator BuildResult(string error) => new(default, null, error);
     }

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Smena.Server.Accounting;
 using Smena.Server.Banking;
 using Smena.Server.Cashier;
@@ -49,6 +50,21 @@ public sealed class SmenaDbContext(DbContextOptions<SmenaDbContext> options) : D
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(SmenaDbContext).Assembly);
+
+        foreach (var entity in modelBuilder.Model.GetEntityTypes())
+        {
+            if (entity.FindPrimaryKey()?.Properties is not [var key] || key.ClrType != typeof(Guid)
+                || entity.GetTableName() is not { } table)
+            {
+                continue;
+            }
+
+            var column = key.GetColumnName(StoreObjectIdentifier.Table(table, entity.GetSchema()))!;
+            var quoted = "\"" + column.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+            modelBuilder.Entity(entity.ClrType).ToTable(mapping => mapping.HasCheckConstraint(
+                $"ck_{table}_{column}_uuid_v7",
+                $"(get_byte(uuid_send({quoted}), 6) >> 4) = 7 AND (get_byte(uuid_send({quoted}), 8) & 192) = 128"));
+        }
     }
 
     /// <summary>

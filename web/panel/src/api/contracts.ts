@@ -43,8 +43,9 @@ export interface OperationDetail {
   cancelledAt: string | null;
   cancelledBy: string | null;
   cancelReason: string | null;
-  expenseCategory: {
-    currentCategoryId: number | null;
+  attribute: {
+    id: number | null;
+    name: string | null;
     choices: { id: number; name: string }[];
   } | null;
   transactions: {
@@ -96,6 +97,35 @@ export interface PlannedObligation {
   monthly: boolean;
 }
 
+export interface OpexItem {
+  id: string;
+  categoryId: number;
+  date: string;
+  amount: number;
+  paid: number;
+  operationIds?: string[] | null;
+}
+
+export interface OpexPayment {
+  operationId: string;
+  occurredAt: string;
+  amount: number;
+  note: string | null;
+  comment: string;
+  attribute: string;
+}
+
+export interface OpexReport {
+  plan: OpexPlan;
+  today: string;
+  payments: OpexPayment[];
+}
+
+export interface OpexPlan {
+  revision: string;
+  items: OpexItem[];
+}
+
 export interface ObligationsPlan {
   revision: string;
   payrollAmount: number;
@@ -116,6 +146,7 @@ export interface ObligationPayment {
   operationId: string;
   occurredAt: string;
   comment: string;
+  category: string | null;
   amount: number;
   isSafe: boolean;
   obligationId: string | null;
@@ -128,12 +159,13 @@ export interface CashFlowLine {
   amount: number;
   note: string | null;
   comment: string;
+  attribute?: string | null;
 }
 
 export interface CashFlowMovement extends CashFlowLine {
   isObligation: boolean;
   isSafe: boolean;
-  group: 'income' | 'expense' | 'transfer' | 'fee' | 'shortage';
+  group: 'income' | 'expense' | 'transfer' | 'fee' | 'shortage' | 'payroll' | 'other' | 'opening';
 }
 
 export interface CashFlowReport {
@@ -142,6 +174,12 @@ export interface CashFlowReport {
   movements: CashFlowMovement[];
   inTransit: CashFlowLine[];
   timeZoneId: string;
+  usnBankReserve: {
+    rate: number;
+    bankRevenue: number;
+    amount: number;
+    unassignedBankIncome: number;
+  } | null;
 }
 
 export interface Category {
@@ -152,6 +190,8 @@ export interface Category {
   isArchived: boolean;
   counterAccount: string | null;
   counterCategory: string | null;
+  isOpex: boolean;
+  canAssign: boolean;
 }
 
 export interface Device {
@@ -181,4 +221,5 @@ export interface Settings {
   telegramExpensesThreadId: number | null;
   telegramSalaryChatId: number | null;
   channels: Channel[];
+  usnBankReservePercent: number | null;
 }

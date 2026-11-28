@@ -329,8 +329,8 @@ public sealed class ShiftApiTests(SmenaApp app) : IAsyncLifetime
                 SystemCategories.EmployeeAccrual, SystemCategories.EmployeeShortage,
             ],
             system.Take(11).Select(category => category.Ref));
-        Assert.Equal(37, system.Count);
-        Assert.Equal(Enumerable.Range(1, 37), system.Select(category => category.Id));
+        Assert.Equal(55, system.Count);
+        Assert.Equal(Enumerable.Range(1, 55), system.Select(category => category.Id));
     }
 
     [Fact]

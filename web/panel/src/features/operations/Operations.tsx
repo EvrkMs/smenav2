@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { OperationDetail } from '../../api/contracts';
 import { ledgerApi } from '../../api/ledger';
 import { useCall, useLoad } from '../../api/hooks';
@@ -30,6 +30,19 @@ export default function Operations({ selectedId }: { selectedId?: string }) {
   const [type, setType] = useState('');
   const [status, setStatus] = useState<'all' | 'active' | 'cancelled'>('all');
   const [take, setTake] = useState(PAGE_STEP);
+  const listRef = useRef<HTMLDivElement>(null);
+  const backLinkRef = useRef<HTMLAnchorElement>(null);
+  const selectedLinkRef = useRef<HTMLAnchorElement | null>(null);
+
+  useEffect(() => {
+    if (selectedId) {
+      selectedLinkRef.current = listRef.current?.querySelector('a[aria-current="true"]') ?? null;
+      backLinkRef.current?.focus({ preventScroll: true });
+    } else {
+      selectedLinkRef.current?.focus({ preventScroll: true });
+      selectedLinkRef.current = null;
+    }
+  }, [selectedId]);
 
   const { data, loading, reload } = useLoad(
     () =>
@@ -52,8 +65,8 @@ export default function Operations({ selectedId }: { selectedId?: string }) {
   };
 
   return (
-    <div className={selectedId ? 'shift-workspace shift-workspace-selected' : 'shift-workspace'}>
-      <div className="operation-index">
+    <div className={selectedId ? 'operation-workspace shift-workspace shift-workspace-selected' : 'operation-workspace shift-workspace'}>
+      <div className="operation-index" ref={listRef}>
         <Panel title="Журнал">
           <div className="toolbar">
             <Select label="Тип" value={type} onChange={(e) => changeType(e.target.value)}>
@@ -111,15 +124,15 @@ export default function Operations({ selectedId }: { selectedId?: string }) {
         </Panel>
       </div>
       {selectedId && (
-        <div className="shift-record">
-          <a className="console-back" href="#operations">К списку операций</a>
+        <section key={selectedId} className="operation-record" aria-label="Детали операции">
+          <a className="console-back" ref={backLinkRef} href="#operations">К списку операций</a>
           <Panel>
-            <OperationDetails key={selectedId} id={selectedId} onChanged={() => {
+            <OperationDetails id={selectedId} onChanged={() => {
               reload();
               window.location.hash = 'operations';
             }} />
           </Panel>
-        </div>
+        </section>
       )}
     </div>
   );
@@ -189,7 +202,7 @@ export function OperationDetails({ id, onClose, onChanged }: { id: string; onClo
                         {t.entries.map((e, j) => (
                           <div key={j} className="muted">
                             {e.account} {e.direction > 0 ? '+' : '−'}
-                            {e.category && ` · ${e.category}`}
+                            {!data.attribute && e.category && ` · ${e.category}`}
                           </div>
                         ))}
                       </td>
@@ -202,8 +215,8 @@ export function OperationDetails({ id, onClose, onChanged }: { id: string; onClo
 
             {!data.cancelledAt && (
               <>
-                {data.expenseCategory && (
-                  <ExpenseCategoryEditor id={id} category={data.expenseCategory} onChanged={onChanged} />
+                {data.attribute && (
+                  <AttributeEditor id={id} attribute={data.attribute} onChanged={onChanged} />
                 )}
                 <p className="section-title">Отмена</p>
                 <TextField label="Причина отмены" value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -218,46 +231,48 @@ export function OperationDetails({ id, onClose, onChanged }: { id: string; onClo
   );
 }
 
-function ExpenseCategoryEditor({ id, category, onChanged }: {
+function AttributeEditor({ id, attribute, onChanged }: {
   id: string;
-  category: NonNullable<OperationDetail['expenseCategory']>;
+  attribute: NonNullable<OperationDetail['attribute']>;
   onChanged: () => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [categoryId, setCategoryId] = useState('');
+  const current = attribute.id?.toString() ?? '';
+  const [attributeId, setAttributeId] = useState(current);
   const [busy, setBusy] = useState(false);
   const call = useCall();
   const toast = useToast();
-  const choices = category.choices.filter((choice) => choice.id !== category.currentCategoryId);
-
   const save = async () => {
     setBusy(true);
-    const saved = await call(ledgerApi.changeExpenseCategory(id, Number(categoryId)).then(() => true));
+    const saved = await call(ledgerApi.changeAttribute(id, attributeId ? Number(attributeId) : null).then(() => true));
     setBusy(false);
     if (saved) {
-      toast('success', 'Категория изменена.');
+      toast('success', 'Атрибут изменён.');
       onChanged();
     }
   };
 
-  if (choices.length === 0) return null;
   return (
     <>
-      <p className="section-title">Редактирование</p>
+      <p className="section-title">Атрибут</p>
       {editing ? (
         <div className="row-actions">
-          <Select label="Новая категория" value={categoryId} disabled={busy} onChange={(event) => setCategoryId(event.target.value)}>
-            <option value="">Выберите категорию</option>
-            {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
+          <Select label="Атрибут операции" value={attributeId} disabled={busy} onChange={(event) => setAttributeId(event.target.value)}>
+            <option value="">Остальное</option>
+            {current && !attribute.choices.some((choice) => String(choice.id) === current) &&
+              <option value={current} disabled>{attribute.name}</option>}
+            {attribute.choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
           </Select>
-          <Button disabled={busy || !categoryId} onClick={save}>Сохранить</Button>
+          <Button disabled={busy || attributeId === current} onClick={save}>Сохранить</Button>
           <Button variant="ghost" disabled={busy} onClick={() => {
-            setCategoryId('');
+            setAttributeId(current);
             setEditing(false);
           }}>Закрыть</Button>
         </div>
       ) : (
-        <Button variant="ghost" onClick={() => setEditing(true)}>Изменить категорию</Button>
+        <Button variant="ghost" onClick={() => { setAttributeId(current); setEditing(true); }}>
+          {attribute.name ?? 'Остальное'} · {current ? 'изменить' : 'назначить'}
+        </Button>
       )}
     </>
   );

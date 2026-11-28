@@ -95,7 +95,7 @@ public sealed class SmenaApp : IAsyncLifetime
             "UPDATE club_settings SET telegram_chat_id = NULL, telegram_reports_thread_id = NULL, telegram_safe_thread_id = NULL, " +
             "telegram_expenses_thread_id = NULL, telegram_salary_chat_id = NULL, cash_float = 1000, " +
             "max_employees_per_shift = 3, max_hours_per_shift = 12, min_shift_photos = 3, photo_max_age_hours = 5, " +
-            "time_zone_id = 'Europe/Moscow', obligations_plan = NULL; " +
+            "time_zone_id = 'Europe/Moscow', obligations_plan = NULL, usn_bank_reserve_percent = NULL; " +
             "UPDATE root_users SET failed_logins = 0, locked_until = NULL; " +
             "DELETE FROM devices WHERE name <> 'Касса';");
 

@@ -136,25 +136,21 @@ public sealed class PhotoService(SmenaDbContext db, PhotoStorage storage, PhotoP
         }
 
         var now = time.GetUtcNow();
-        var photoId = Guid.CreateVersion7();
-        var path = await storage.SaveAsync(photoId, now, processed.Jpeg, cancellationToken);
+        var photo = Photo.Create(
+            session.Id,
+            hash,
+            processed.Jpeg.Length,
+            processed.Width,
+            processed.Height,
+            processed.TakenAt,
+            // У снимка экрана времени съёмки нет по природе — это не признак подлога.
+            isStale: !pastedAtCashier && PhotoRules.IsStale(processed.TakenAt, now, settings.PhotoMaxAgeHours),
+            now,
+            pastedAtCashier);
+        await storage.SaveAsync(photo.Path, processed.Jpeg, cancellationToken);
 
         try
         {
-            var photo = Photo.Create(
-                photoId,
-                session.Id,
-                hash,
-                path,
-                processed.Jpeg.Length,
-                processed.Width,
-                processed.Height,
-                processed.TakenAt,
-                // У снимка экрана времени съёмки нет по природе — это не признак подлога.
-                isStale: !pastedAtCashier && PhotoRules.IsStale(processed.TakenAt, now, settings.PhotoMaxAgeHours),
-                now,
-                pastedAtCashier);
-
             db.Photos.Add(photo);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -164,12 +160,12 @@ public sealed class PhotoService(SmenaDbContext db, PhotoStorage storage, PhotoP
         catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             // Тот же файл успели загрузить параллельно (двойное нажатие): уникальность хеша держит база.
-            storage.Delete([path]);
+            storage.Delete([photo.Path]);
             return new PhotoUploadResult(PhotoUploadStatus.Duplicate);
         }
         catch
         {
-            storage.Delete([path]);
+            storage.Delete([photo.Path]);
             throw;
         }
     }

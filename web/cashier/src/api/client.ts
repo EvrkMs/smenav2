@@ -129,6 +129,7 @@ export interface Category {
   id: number;
   name: string;
   commentRequired: boolean;
+  isOpex: boolean;
 }
 
 export interface ShiftInput {
@@ -216,7 +217,7 @@ export const getEmployees = () => get<Employee[]>('/employees');
 
 export const getSafe = () => get<{ balance: number }>('/safe').then((r) => r.balance);
 
-export const getCategories = (kind: 'safeIncome' | 'safeExpense') => get<Category[]>(`/categories?kind=${kind}`);
+export const getAttributes = (kind: 'incomeAttribute' | 'expenseAttribute') => get<Category[]>(`/categories?kind=${kind}`);
 
 export const calculateShift = (input: ShiftInput) => post<ShiftCalculation>('/shifts/calc', input);
 
@@ -310,8 +311,10 @@ export const payout = (
   requestKey: string,
 ) => post<CashOperationResult>('/payouts', body, requestKey);
 
-export const safeIncome = (body: { categoryId: number; amount: number; comment: string | null }, requestKey: string) =>
+type SafeMove = { attributeId: number | null; transfer: boolean; amount: number; comment: string | null };
+
+export const safeIncome = (body: SafeMove, requestKey: string) =>
   post<CashOperationResult>('/safe/income', body, requestKey);
 
-export const safeExpense = (body: { categoryId: number; amount: number; comment: string | null }, requestKey: string) =>
+export const safeExpense = (body: SafeMove, requestKey: string) =>
   post<CashOperationResult>('/safe/expense', body, requestKey);

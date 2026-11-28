@@ -92,18 +92,15 @@ public sealed class CashOperationService(
     }
 
     /// <summary>
-    /// Приход в сейф или расход из сейфа. Администратор выбирает только категорию:
-    /// второй счёт и его категория заданы в ней, направление подбирается по правилу баланса.
+    /// Приход в сейф, расход из сейфа или перевод между сейфом и банком.
     /// </summary>
     public Task<CashOperationResult> MoveSafeAsync(
         bool isIncome,
-        int categoryId,
-        int amount,
-        string? comment,
+        SafeMoveRequest request,
         Guid idempotencyKey,
         Actor actor,
         CancellationToken cancellationToken) =>
-        MoveAsync(SystemAccounts.Safe, isIncome, categoryId, amount, comment, idempotencyKey, actor, cancellationToken);
+        MoveAsync(SystemAccounts.Safe, isIncome, request, idempotencyKey, actor, cancellationToken);
 
     /// <summary>
     /// Приход на банк или расход с банка, которые root вносит по выписке: аренда,
@@ -111,20 +108,16 @@ public sealed class CashOperationService(
     /// </summary>
     public Task<CashOperationResult> MoveBankAsync(
         bool isIncome,
-        int categoryId,
-        int amount,
-        string? comment,
+        SafeMoveRequest request,
         Guid idempotencyKey,
         Actor actor,
         CancellationToken cancellationToken) =>
-        MoveAsync(SystemAccounts.Bank, isIncome, categoryId, amount, comment, idempotencyKey, actor, cancellationToken);
+        MoveAsync(SystemAccounts.Bank, isIncome, request, idempotencyKey, actor, cancellationToken);
 
     private async Task<CashOperationResult> MoveAsync(
         AccountRef account,
         bool isIncome,
-        int categoryId,
-        int amount,
-        string? comment,
+        SafeMoveRequest request,
         Guid idempotencyKey,
         Actor actor,
         CancellationToken cancellationToken)
@@ -136,38 +129,63 @@ public sealed class CashOperationService(
             return new CashOperationResult(existing.Id, Replayed: true, Error: null);
         }
 
-        var category = await db.Categories.AsNoTracking().FirstOrDefaultAsync(c => c.Id == categoryId, cancellationToken);
+        var (categoryId, amount, comment, attributeId, transfer) = request;
         var isSafe = account.Kind == AccountKind.Safe;
-        var expectedKind = (isSafe, isIncome) switch
+        if ((categoryId != 0 || transfer) && attributeId is not null || categoryId != 0 && transfer)
         {
-            (true, true) => CategoryKind.SafeIncome,
-            (true, false) => CategoryKind.SafeExpense,
-            (false, true) => CategoryKind.BankIncome,
-            (false, false) => CategoryKind.BankExpense,
-        };
-
-        if (category is null || category.Kind != expectedKind || category.IsArchived || category.CounterAccountId is not { } counterAccountId)
-        {
-            return CashOperationResult.Rejected("Категория недоступна. Обновите список категорий.");
+            return CashOperationResult.Rejected("Выберите перевод или атрибут операции.");
         }
 
-        var counterAccount = await db.Accounts
-            .AsNoTracking()
-            .Where(a => a.Id == counterAccountId)
-            .Select(a => new AccountRef(a.Id, a.Kind))
-            .SingleAsync(cancellationToken);
+        var counterAccount = isIncome ? SystemAccounts.Revenue : SystemAccounts.Expense;
+        CategoryRef? counterCategory = null;
+        Category? category = null;
+        var note = isIncome ? "Приход" : "Расход";
+        if (categoryId != 0)
+        {
+            var expectedKind = (isSafe, isIncome) switch
+            {
+                (true, true) => CategoryKind.SafeIncome,
+                (true, false) => CategoryKind.SafeExpense,
+                (false, true) => CategoryKind.BankIncome,
+                (false, false) => CategoryKind.BankExpense,
+            };
+            category = await db.Categories.AsNoTracking().SingleOrDefaultAsync(c => c.Id == categoryId
+                && c.Kind == expectedKind && !c.IsArchived, cancellationToken);
+            if (category?.CounterAccountId is not { } counterAccountId)
+            {
+                return CashOperationResult.Rejected("Категория недоступна. Обновите список.");
+            }
 
-        CategoryRef? counterCategory = category.CounterCategoryId is { } counterCategoryId
-            ? await db.Categories
-                .AsNoTracking()
-                .Where(c => c.Id == counterCategoryId)
-                .Select(c => new CategoryRef(c.Id, c.Kind))
-                .SingleAsync(cancellationToken)
-            : null;
+            counterAccount = await db.Accounts.Where(a => a.Id == counterAccountId)
+                .Select(a => new AccountRef(a.Id, a.Kind)).SingleAsync(cancellationToken);
+            if (category.CounterCategoryId is { } counterCategoryId)
+            {
+                counterCategory = await db.Categories.Where(c => c.Id == counterCategoryId)
+                    .Select(c => new CategoryRef(c.Id, c.Kind)).SingleAsync(cancellationToken);
+            }
 
-        // Трата без объяснения бесполезна для отчётов; для инкассации и снятия
-        // с банка комментарий не нужен.
-        var commentRequired = counterAccount.Kind == AccountKind.Expense;
+            note = category.Name;
+        }
+        else if (transfer)
+        {
+            counterAccount = isSafe ? SystemAccounts.Bank : SystemAccounts.Safe;
+            note = isSafe == isIncome ? "Перевод из банка в сейф" : "Перевод из сейфа в банк";
+        }
+        else if (attributeId is { } id)
+        {
+            var kind = isIncome ? CategoryKind.Revenue : CategoryKind.Expense;
+            var attribute = await Category.ManualAttributes(db.Categories.AsNoTracking(), kind)
+                .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+            if (attribute is null)
+            {
+                return CashOperationResult.Rejected("Атрибут недоступен. Обновите список.");
+            }
+
+            counterCategory = attribute.Ref;
+        }
+
+        // Сохраняем требование комментария для старых клиентов, передающих категорию сейфа или банка.
+        var commentRequired = category is not null && counterAccount.Kind == AccountKind.Expense;
         if (CashRules.CheckComment(comment, commentRequired) is { } commentError)
         {
             return CashOperationResult.Rejected(commentError);
@@ -175,7 +193,8 @@ public sealed class CashOperationService(
 
         // Сейф в минус не уходит. Банк не проверяется: root вносит туда то, что уже
         // случилось по выписке, и отказ ничего бы не изменил.
-        var amountError = isSafe && !isIncome
+        var debitsSafe = isSafe && !isIncome || transfer && !isSafe && isIncome;
+        var amountError = debitsSafe
             ? CashRules.CheckSafeExpense(amount, await ledger.GetBalanceAsync(SystemAccounts.Safe, cancellationToken))
             : CashRules.CheckAmount(amount);
         if (amountError is not null)
@@ -184,18 +203,18 @@ public sealed class CashOperationService(
         }
 
         var ownLeg = isIncome
-            ? Leg.Increase(account, category.Ref)
-            : Leg.Decrease(account, category.Ref);
+            ? Leg.Increase(account, category?.Ref)
+            : Leg.Decrease(account, category?.Ref);
 
         TransactionDraft draft;
         try
         {
-            draft = TransactionDraft.Create(amount, ownLeg, Leg.Balancing(ownLeg, counterAccount, counterCategory), category.Name);
+            draft = TransactionDraft.Create(amount, ownLeg, Leg.Balancing(ownLeg, counterAccount, counterCategory), note);
         }
         catch (LedgerRuleException)
         {
             // Категорию завели в панели с несовместимым вторым счётом или его категорией.
-            return CashOperationResult.Rejected($"Категория «{category.Name}» настроена неверно. Сообщите root.");
+            return CashOperationResult.Rejected($"Не удалось провести операцию «{note}». Проверьте настройки.");
         }
 
         var operationType = (isSafe, isIncome) switch

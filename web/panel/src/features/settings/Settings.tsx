@@ -18,7 +18,8 @@ type Form = Record<
   | 'telegramReportsThreadId'
   | 'telegramSafeThreadId'
   | 'telegramExpensesThreadId'
-  | 'telegramSalaryChatId',
+  | 'telegramSalaryChatId'
+  | 'usnBankReservePercent',
   string
 >;
 
@@ -47,6 +48,7 @@ function ClubSettingsForm({ data }: { data: SettingsData }) {
       telegramSafeThreadId: text(data.telegramSafeThreadId),
       telegramExpensesThreadId: text(data.telegramExpensesThreadId),
       telegramSalaryChatId: text(data.telegramSalaryChatId),
+      usnBankReservePercent: text(data.usnBankReservePercent),
   }));
   const [channels, setChannels] = useState(() => data.channels.map((channel) => ({
     id: channel.id, name: channel.name, delayDays: text(channel.delayDays), feePercent: text(channel.feePercent),
@@ -55,6 +57,14 @@ function ClubSettingsForm({ data }: { data: SettingsData }) {
   const set = (key: keyof Form) => (value: string) => setForm({ ...form, [key]: value });
 
   const save = async () => {
+    const rate = form.usnBankReservePercent.trim();
+    const usnBankReservePercent = parseOptionalNumber(rate);
+    if (rate && (!/^\d+(?:[.,]\d{1,2})?$/.test(rate)
+      || usnBankReservePercent === null || usnBankReservePercent < 0.01 || usnBankReservePercent > 100)) {
+      toast('error', 'Укажите ставку УСН от 0,01 до 100 % с точностью до двух знаков.');
+      return;
+    }
+
     const body: SettingsData = {
       cashFloat: parseIntSafe(form.cashFloat),
       maxEmployeesPerShift: parseIntSafe(form.maxEmployeesPerShift),
@@ -67,6 +77,7 @@ function ClubSettingsForm({ data }: { data: SettingsData }) {
       telegramSafeThreadId: parseOptionalNumber(form.telegramSafeThreadId),
       telegramExpensesThreadId: parseOptionalNumber(form.telegramExpensesThreadId),
       telegramSalaryChatId: parseOptionalNumber(form.telegramSalaryChatId),
+      usnBankReservePercent,
       channels: channels.map((c) => ({
         id: c.id,
         name: c.name,
@@ -91,7 +102,7 @@ function ClubSettingsForm({ data }: { data: SettingsData }) {
   return (
     <div className="club-settings">
       <div className="flex flex-wrap gap-2">
-        {['Правила смены', 'Банковские зачисления', 'Telegram'].map((name) => (
+        {['Правила смены', 'Банковские зачисления', 'Налоги', 'Telegram'].map((name) => (
           <Button key={name} variant={section === name ? 'primary' : 'ghost'} aria-pressed={section === name}
             onClick={() => setSection(name)}>{name}</Button>
         ))}
@@ -131,6 +142,13 @@ function ClubSettingsForm({ data }: { data: SettingsData }) {
           </fieldset>
         ))}
         <p className="muted hint">Пусто — условие неизвестно. На учёт влияет только фактическая сумма, которую вы вводите при подтверждении.</p>
+      </Panel>)}
+
+      {section === 'Налоги' && (
+      <Panel title="УСН «Доходы» для ИП">
+        <TextField label="Ставка для резерва, %" className="club-field-amount" inputMode="decimal"
+          placeholder="6" value={form.usnBankReservePercent} onChange={(e) => set('usnBankReservePercent')(e.target.value)} />
+        <p className="muted hint">Резерв с безналичной выручки отображается в ОДДС. Текущая ставка применяется ко всему выбранному периоду. Пустое поле отключает расчёт.</p>
       </Panel>)}
 
       {section === 'Telegram' && (

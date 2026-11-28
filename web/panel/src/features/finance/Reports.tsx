@@ -1,37 +1,26 @@
 import { usePeriod } from './usePeriod';
 import { useState } from 'react';
-import type { CashFlowLine, CashFlowMovement, CashFlowReport, ObligationsReport } from '../../api/contracts';
-import { dashboardApi } from '../../api/dashboard';
+import type { CashFlowLine, CashFlowMovement, CashFlowReport } from '../../api/contracts';
+import { configurationApi } from '../../api/configuration';
 import { reportsApi } from '../../api/reports';
 import { useLoad } from '../../api/hooks';
 import { Button, Panel } from '../../components/ui/primitives';
 import { formatMoney, signClass } from '../../lib/format';
-import { dateInMonth, paidFor, paymentDate } from '../../lib/obligations';
 import { OperationDrawer } from '../operations/Operations';
 
 export function CashFlow() {
-  const { data: obligations, loading, reload: reloadObligations } = useLoad(reportsApi.obligations, []);
-  const { data: overview, reload: reloadOverview } = useLoad(dashboardApi.overview, []);
+  const { data: settings, loading } = useLoad(configurationApi.settings, []);
+  const clubToday = settings ? new Intl.DateTimeFormat('sv-SE', { timeZone: settings.timeZoneId }).format(new Date()) : undefined;
 
   return (
     <Panel title="Движение денежных средств">
-      {loading && !obligations ? <p className="muted">Загружаю…</p> : (
-        <CashFlowPeriod obligations={obligations} available={overview ? overview.safe + overview.bankConfirmed : null}
-          refreshCoverage={() => {
-            reloadObligations();
-            reloadOverview();
-          }} />
-      )}
+      {loading ? <p className="muted">Загружаю…</p> : <CashFlowPeriod clubToday={clubToday} />}
     </Panel>
   );
 }
 
-function CashFlowPeriod({ obligations, available, refreshCoverage }: {
-  obligations: ObligationsReport | null;
-  available: number | null;
-  refreshCoverage: () => void;
-}) {
-  const { from, to, valid, fields } = usePeriod(obligations?.today);
+function CashFlowPeriod({ clubToday }: { clubToday?: string }) {
+  const { from, to, valid, fields } = usePeriod(clubToday);
   const { data, loading, reload } = useLoad(
     async () => ({ from, to, report: valid ? await reportsApi.cashFlow(from, to) : null }),
     [from, to, valid],
@@ -44,17 +33,13 @@ function CashFlowPeriod({ obligations, available, refreshCoverage }: {
       {!valid ? <p>Укажите период.</p> : loading ? <p className="muted">Загружаю…</p> : !report ? (
         <Button onClick={reload}>Повторить загрузку</Button>
       ) : (
-        <CashFlowSections key={`${from}-${to}`} report={report} obligations={obligations} available={available}
-          onChanged={() => {
-            reload();
-            refreshCoverage();
-          }} />
+        <CashFlowSections key={`${from}-${to}`} report={report} onChanged={reload} />
       )}
     </>
   );
 }
 
-type FlowRow = { label: string; amount: number; lines?: CashFlowLine[]; date?: string };
+type FlowRow = { label: string; amount: number; lines?: CashFlowLine[] };
 
 function cashFlowAmount(lines: CashFlowLine[]) {
   return lines.reduce((sum, line) => sum + line.amount, 0);
@@ -65,12 +50,15 @@ function movementRow(label: string, lines: CashFlowLine[]): FlowRow {
 }
 
 function accountSummary(opening: number, movements: CashFlowMovement[], extraGroup: 'fee' | 'shortage', extraLabel: string) {
+  const introduced = movements.filter((line) => line.group === 'opening');
   return {
     rows: [
       { label: 'Остаток на начало', amount: opening },
+      ...(introduced.length ? [movementRow('Стартовый остаток внутри периода', introduced)] : []),
       movementRow('Поступления', movements.filter((line) => line.group === 'income')),
-      movementRow('Расходы и выплаты', movements.filter((line) => line.group === 'expense' && !line.isObligation)),
-      movementRow('Оплата обязательств', movements.filter((line) => line.isObligation)),
+      movementRow('Расходы', movements.filter((line) => line.group === 'expense')),
+      movementRow('ФОТ', movements.filter((line) => line.group === 'payroll')),
+      movementRow('Остальное · к разбору', movements.filter((line) => line.group === 'other')),
       movementRow(extraLabel, movements.filter((line) => line.group === extraGroup)),
       movementRow('Внутренние переводы', movements.filter((line) => line.group === 'transfer')),
     ],
@@ -78,21 +66,28 @@ function accountSummary(opening: number, movements: CashFlowMovement[], extraGro
   };
 }
 
-function CashFlowSections({ report, obligations, available, onChanged }: {
+function CashFlowSections({ report, onChanged }: {
   report: CashFlowReport;
-  obligations: ObligationsReport | null;
-  available: number | null;
   onChanged: () => void;
 }) {
   const [detail, setDetail] = useState<FlowRow | null>(null);
   const [operation, setOperation] = useState<string | null>(null);
-  const { movements, inTransit } = report;
+  const { movements, inTransit, usnBankReserve } = report;
   const safe = accountSummary(report.openingSafe, movements.filter((line) => line.isSafe), 'shortage', 'Недостача сейфа');
   const bank = accountSummary(report.openingBank, movements.filter((line) => !line.isSafe), 'fee', 'Банковские комиссии');
   const transfers = movementRow('Изменение по переводам', movements.filter((line) => line.group === 'transfer'));
-  const external = movements.filter((line) => line.group !== 'transfer');
+  const introduced = movements.filter((line) => line.group === 'opening');
+  const external = movements.filter((line) => line.group !== 'transfer' && line.group !== 'opening');
+  const byAttribute = new Map<string, CashFlowMovement[]>();
+  for (const line of external) {
+    if (!line.attribute) continue;
+    const matching = byAttribute.get(line.attribute);
+    if (matching) matching.push(line);
+    else byAttribute.set(line.attribute, [line]);
+  }
   const consolidated = [
     { label: 'Всего на начало', amount: report.openingSafe + report.openingBank },
+    ...(introduced.length ? [movementRow('Стартовые остатки внутри периода', introduced)] : []),
     movementRow('Внешние поступления', external.filter((line) => line.amount > 0)),
     movementRow('Внешние выплаты', external.filter((line) => line.amount < 0)),
     ...(transfers.amount ? [transfers] : []),
@@ -104,13 +99,28 @@ function CashFlowSections({ report, obligations, available, onChanged }: {
       <div className="cash-flow-sections">
         <CashFlowSection title="Общая сводка" rows={consolidated}
           total={{ label: 'Доступно на конец', amount: safe.closing + bank.closing }} onInspect={setDetail} />
-        <CoverageSection report={obligations} available={available} />
         <CashFlowSection title="Сейф" rows={safe.rows} total={{ label: 'Остаток на конец', amount: safe.closing }}
           onInspect={setDetail} />
         <CashFlowSection title="Банк" rows={bank.rows} total={{ label: 'Остаток на конец', amount: bank.closing }}
           onInspect={setDetail} />
+        {usnBankReserve && (
+          <CashFlowSection title={`Резерв УСН · ${new Intl.NumberFormat('ru-RU').format(usnBankReserve.rate)} %`}
+            rows={[
+              { label: 'Безналичная выручка до комиссии', amount: usnBankReserve.bankRevenue },
+              ...(usnBankReserve.unassignedBankIncome > 0
+                ? [movementRow('Поступления к разбору', movements.filter((line) => !line.isSafe && line.group === 'other' && line.amount > 0))]
+                : []),
+            ]}
+            total={{ label: 'Отложить за период', amount: usnBankReserve.amount }} onInspect={setDetail} />
+        )}
+        {byAttribute.size > 0 && (
+          <CashFlowSection title="По атрибутам"
+            rows={Array.from(byAttribute, ([label, lines]) => movementRow(label, lines))
+              .sort((a, b) => a.label.localeCompare(b.label, 'ru'))} onInspect={setDetail} />
+        )}
       </div>
       <p className="muted cash-flow-note">Зачисления в банк учитываются по дате выписки. Для записей без неё используется дата подтверждения.</p>
+      {usnBankReserve && <p className="muted cash-flow-note">Резерв рассчитан с учтённой безналичной выручки, до уменьшения налога на взносы и авансовые платежи.</p>}
       {detail?.lines && (
         <CashFlowDetails detail={detail} timeZone={report.timeZoneId} onClose={() => setDetail(null)} onOpen={setOperation} />
       )}
@@ -125,22 +135,20 @@ function CashFlowSections({ report, obligations, available, onChanged }: {
   );
 }
 
-function CashFlowSection({ title, rows, total, note, onInspect }: {
+function CashFlowSection({ title, rows, total, onInspect }: {
   title: string;
   rows: FlowRow[];
   total?: FlowRow;
-  note?: string;
   onInspect?: (row: FlowRow) => void;
 }) {
   return (
     <section className="cash-flow-section">
       <h4>{title}</h4>
-      {note && <p className="cash-flow-section-note muted">{note}</p>}
       <table className="cash-flow-figures" aria-label={title}>
         <tbody>
           {rows.map((row, index) => (
             <tr key={`${row.label}-${index}`}>
-              <th scope="row">{row.label}{row.date && <span className="cash-flow-due muted">{row.date}</span>}</th>
+              <th scope="row">{row.label}</th>
               <td className={row.amount < 0 ? 'value-negative' : undefined}>
                 {row.lines?.length && onInspect ? (
                   <button type="button" className="cash-flow-inspect" onClick={() => onInspect(row)}
@@ -160,38 +168,6 @@ function CashFlowSection({ title, rows, total, note, onInspect }: {
       </table>
     </section>
   );
-}
-
-function shortDate(isoDay: string) {
-  return isoDay.slice(5).split('-').reverse().join('.');
-}
-
-function CoverageSection({ report, available }: { report: ObligationsReport | null; available: number | null }) {
-  if (!report || available === null) {
-    return <section className="cash-flow-section"><h4>Обязательства</h4><p className="muted">Нет данных о покрытии.</p></section>;
-  }
-  const { today, plan, payrollDebt, payrollPaid, payrollOffset } = report;
-  const month = today.slice(0, 7);
-  const payroll = Math.max(payrollDebt, plan.payrollAmount - payrollPaid - payrollOffset);
-  const nextPayroll = plan.payrollDays.map((day) => dateInMonth(month, day)).find((date) => date >= today);
-  const upcoming = plan.items.flatMap((item) => {
-    const date = paymentDate(item, month);
-    if (!date) return [];
-    const paid = paidFor(report.payments, item.id, month);
-    return [{ label: item.name, amount: Math.max(0, item.amount - paid), paid, date }];
-  }).sort((a, b) => a.date.localeCompare(b.date));
-  const remaining = available - payroll - upcoming.reduce((sum, item) => sum + item.amount, 0);
-  const rows = [
-    { label: 'Доступно сейчас', amount: available },
-    { label: 'Долг по зарплате', amount: payrollDebt, date: nextPayroll && shortDate(nextPayroll) },
-    ...(payroll > payrollDebt ? [{ label: 'Остаток плана сверх долга', amount: payroll - payrollDebt }] : []),
-    { label: 'Оплачено по плану без ФОТ', amount: upcoming.reduce((sum, item) => sum + item.paid, 0) },
-    { label: 'Осталось оплатить без ФОТ', amount: upcoming.reduce((sum, item) => sum + item.amount, 0) },
-    ...upcoming.map((item) => ({ ...item, label: `Остаток · ${item.label}`, date: shortDate(item.date) })),
-  ];
-
-  return <CashFlowSection title="Обязательства" note={`План на ${month.slice(5)}.${month.slice(0, 4)} · на сегодня`} rows={rows}
-    total={{ label: remaining < 0 ? 'Дефицит' : 'После выплат', amount: remaining }} />;
 }
 
 function CashFlowDetails({ detail, timeZone, onClose, onOpen }: {
@@ -218,6 +194,7 @@ function CashFlowDetails({ detail, timeZone, onClose, onOpen }: {
                   <Button variant="ghost" className="btn-small" onClick={() => onOpen(line.operationId)}>
                     {line.note || 'Открыть операцию'}
                   </Button>
+                  {line.attribute && <div className="muted">{line.attribute}</div>}
                   {line.comment && <div className="muted">{line.comment}</div>}
                 </td>
                 <td className={`num ${signClass(line.amount)}`}>{formatMoney(line.amount)}</td>

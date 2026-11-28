@@ -12,10 +12,10 @@ export const ledgerApi = {
   },
   operation: (id: string) => get<OperationDetail>(`/operations/${id}`),
   cancelOperation: (id: string, reason: string) => post<void>(`/operations/${id}/cancel`, { reason }),
-  changeExpenseCategory: (id: string, categoryId: number) =>
-    put<void>(`/expenses/${id}/category/${categoryId}`, {}),
+  changeAttribute: (id: string, attributeId: number | null) =>
+    put<void>(`/operations/${id}/attribute${attributeId === null ? '' : `?attributeId=${attributeId}`}`, {}),
   opening: (
-    body: { target: 'Safe' | 'Bank' | 'Employee'; employeeId: string | null; amount: number; comment: string | null },
+    body: { target: 'Safe' | 'Bank' | 'Employee'; employeeId: string | null; amount: number; comment: string | null; date: string },
     key: string,
   ) => post<{ operationId: string }>('/opening', body, key),
 };

@@ -317,6 +317,10 @@ namespace Smena.Server.Database.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_archived");
 
+                    b.Property<bool>("IsCustomOpex")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_custom_opex");
+
                     b.Property<short>("Kind")
                         .HasColumnType("smallint")
                         .HasColumnName("kind_id");
@@ -355,6 +359,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 1,
                             Code = "revenue.shift",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)5,
                             Name = "Выручка смены"
                         },
@@ -363,6 +368,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 2,
                             Code = "revenue.shortage_withheld",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)5,
                             Name = "Удержание за недостачу"
                         },
@@ -371,6 +377,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 3,
                             Code = "revenue.safe_surplus",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)5,
                             Name = "Излишек сейфа"
                         },
@@ -379,6 +386,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 4,
                             Code = "expense.payroll",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)6,
                             Name = "ФОТ"
                         },
@@ -387,6 +395,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 5,
                             Code = "safe.shift_cash",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)1,
                             Name = "Выручка смены"
                         },
@@ -395,6 +404,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 6,
                             Code = "safe.surplus",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)1,
                             Name = "Излишек при пересчёте"
                         },
@@ -403,6 +413,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 7,
                             Code = "safe.shortage",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)2,
                             Name = "Недостача при пересчёте"
                         },
@@ -411,6 +422,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 8,
                             Code = "safe.float_refill",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)2,
                             Name = "Пополнение размена кассы"
                         },
@@ -419,6 +431,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 9,
                             Code = "bank.acquiring",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)3,
                             Name = "Эквайринг"
                         },
@@ -427,6 +440,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 10,
                             Code = "employee.accrual",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)7,
                             Name = "Начисление за смену"
                         },
@@ -435,6 +449,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 11,
                             Code = "employee.shortage",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)7,
                             Name = "Удержание за недостачу"
                         },
@@ -443,6 +458,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 12,
                             Code = "employee.advance",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)7,
                             Name = "Аванс"
                         },
@@ -451,6 +467,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 13,
                             Code = "employee.salary",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)7,
                             Name = "Выплата ЗП"
                         },
@@ -459,6 +476,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 14,
                             Code = "safe.payout",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)2,
                             Name = "Выплата сотруднику"
                         },
@@ -467,6 +485,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 15,
                             Code = "expense.bank_fee",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)6,
                             Name = "Комиссия банка"
                         },
@@ -475,6 +494,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 16,
                             Code = "bank.fee",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)4,
                             Name = "Комиссия банка"
                         },
@@ -483,6 +503,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 17,
                             Code = "bank.incassation",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)3,
                             Name = "Инкассация"
                         },
@@ -493,6 +514,7 @@ namespace Smena.Server.Database.Migrations
                             CounterAccountId = 2,
                             CounterCategoryId = 17,
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)2,
                             Name = "Инкассация"
                         },
@@ -501,6 +523,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 19,
                             Code = "bank.cash_withdrawal",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)4,
                             Name = "Снятие наличных"
                         },
@@ -511,6 +534,7 @@ namespace Smena.Server.Database.Migrations
                             CounterAccountId = 2,
                             CounterCategoryId = 19,
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)1,
                             Name = "Снято с банка"
                         },
@@ -519,6 +543,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 21,
                             Code = "expense.household",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)6,
                             Name = "Хозяйственные"
                         },
@@ -529,6 +554,7 @@ namespace Smena.Server.Database.Migrations
                             CounterAccountId = 3,
                             CounterCategoryId = 21,
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)2,
                             Name = "Хозяйственные"
                         },
@@ -537,6 +563,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 23,
                             Code = "revenue.other",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)5,
                             Name = "Прочие поступления"
                         },
@@ -547,6 +574,7 @@ namespace Smena.Server.Database.Migrations
                             CounterAccountId = 4,
                             CounterCategoryId = 23,
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)1,
                             Name = "Прочий приход"
                         },
@@ -555,6 +583,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 25,
                             Code = "employee.fine",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)7,
                             Name = "Штраф"
                         },
@@ -563,6 +592,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 26,
                             Code = "revenue.fines",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)5,
                             Name = "Штрафы"
                         },
@@ -571,6 +601,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 27,
                             Code = "employee.bonus",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)7,
                             Name = "Премия"
                         },
@@ -579,6 +610,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 28,
                             Code = "expense.bonus",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)6,
                             Name = "Премии"
                         },
@@ -587,6 +619,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 29,
                             Code = "employee.inventory",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)7,
                             Name = "Инвентаризация"
                         },
@@ -595,6 +628,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 30,
                             Code = "revenue.inventory",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)5,
                             Name = "Удержание за инвентаризацию"
                         },
@@ -603,6 +637,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 31,
                             Code = "bank.payout",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)4,
                             Name = "Выплата сотруднику"
                         },
@@ -611,6 +646,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 32,
                             Code = "safe.opening",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)1,
                             Name = "Стартовый остаток"
                         },
@@ -619,6 +655,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 33,
                             Code = "bank.opening",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)3,
                             Name = "Стартовый остаток"
                         },
@@ -627,6 +664,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 34,
                             Code = "employee.opening",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)7,
                             Name = "Стартовый остаток"
                         },
@@ -635,6 +673,7 @@ namespace Smena.Server.Database.Migrations
                             Id = 35,
                             Code = "expense.obligation",
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)6,
                             Name = "Обязательство"
                         },
@@ -645,6 +684,7 @@ namespace Smena.Server.Database.Migrations
                             CounterAccountId = 3,
                             CounterCategoryId = 35,
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)2,
                             Name = "Обязательство"
                         },
@@ -655,8 +695,195 @@ namespace Smena.Server.Database.Migrations
                             CounterAccountId = 3,
                             CounterCategoryId = 35,
                             IsArchived = false,
+                            IsCustomOpex = false,
                             Kind = (short)4,
                             Name = "Обязательство"
+                        },
+                        new
+                        {
+                            Id = 38,
+                            Code = "expense.opex.rent",
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)6,
+                            Name = "Аренда"
+                        },
+                        new
+                        {
+                            Id = 39,
+                            Code = "safe.opex.rent",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 38,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)2,
+                            Name = "Аренда"
+                        },
+                        new
+                        {
+                            Id = 40,
+                            Code = "bank.opex.rent",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 38,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)4,
+                            Name = "Аренда"
+                        },
+                        new
+                        {
+                            Id = 41,
+                            Code = "expense.opex.utilities",
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)6,
+                            Name = "Коммунальные услуги"
+                        },
+                        new
+                        {
+                            Id = 42,
+                            Code = "safe.opex.utilities",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 41,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)2,
+                            Name = "Коммунальные услуги"
+                        },
+                        new
+                        {
+                            Id = 43,
+                            Code = "bank.opex.utilities",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 41,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)4,
+                            Name = "Коммунальные услуги"
+                        },
+                        new
+                        {
+                            Id = 44,
+                            Code = "expense.opex.internet",
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)6,
+                            Name = "Интернет"
+                        },
+                        new
+                        {
+                            Id = 45,
+                            Code = "safe.opex.internet",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 44,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)2,
+                            Name = "Интернет"
+                        },
+                        new
+                        {
+                            Id = 46,
+                            Code = "bank.opex.internet",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 44,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)4,
+                            Name = "Интернет"
+                        },
+                        new
+                        {
+                            Id = 47,
+                            Code = "expense.opex.security",
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)6,
+                            Name = "Охрана"
+                        },
+                        new
+                        {
+                            Id = 48,
+                            Code = "safe.opex.security",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 47,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)2,
+                            Name = "Охрана"
+                        },
+                        new
+                        {
+                            Id = 49,
+                            Code = "bank.opex.security",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 47,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)4,
+                            Name = "Охрана"
+                        },
+                        new
+                        {
+                            Id = 50,
+                            Code = "expense.opex.maintenance",
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)6,
+                            Name = "Текущее обслуживание"
+                        },
+                        new
+                        {
+                            Id = 51,
+                            Code = "safe.opex.maintenance",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 50,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)2,
+                            Name = "Текущее обслуживание"
+                        },
+                        new
+                        {
+                            Id = 52,
+                            Code = "bank.opex.maintenance",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 50,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)4,
+                            Name = "Текущее обслуживание"
+                        },
+                        new
+                        {
+                            Id = 53,
+                            Code = "expense.opex.other",
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)6,
+                            Name = "Операционка"
+                        },
+                        new
+                        {
+                            Id = 54,
+                            Code = "safe.opex.other",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 53,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)2,
+                            Name = "Операционка"
+                        },
+                        new
+                        {
+                            Id = 55,
+                            Code = "bank.opex.other",
+                            CounterAccountId = 3,
+                            CounterCategoryId = 53,
+                            IsArchived = false,
+                            IsCustomOpex = false,
+                            Kind = (short)4,
+                            Name = "Операционка"
                         });
                 });
 
@@ -834,6 +1061,8 @@ namespace Smena.Server.Database.Migrations
                     b.ToTable("transactions", null, t =>
                         {
                             t.HasCheckConstraint("ck_transactions_amount", "amount > 0");
+
+                            t.HasCheckConstraint("ck_transactions_id_uuid_v7", "(get_byte(uuid_send(\"id\"), 6) >> 4) = 7 AND (get_byte(uuid_send(\"id\"), 8) & 192) = 128");
                         });
                 });
 
@@ -912,6 +1141,8 @@ namespace Smena.Server.Database.Migrations
                     b.ToTable("operations", null, t =>
                         {
                             t.HasCheckConstraint("ck_operations_cancel", "(cancelled_at IS NULL) = (cancelled_by IS NULL) AND (cancelled_at IS NULL) = (cancel_reason IS NULL)");
+
+                            t.HasCheckConstraint("ck_operations_id_uuid_v7", "(get_byte(uuid_send(\"id\"), 6) >> 4) = 7 AND (get_byte(uuid_send(\"id\"), 8) & 192) = 128");
                         });
                 });
 
@@ -1090,6 +1321,8 @@ namespace Smena.Server.Database.Migrations
                             t.HasCheckConstraint("ck_bank_receipts_confirmation", "(confirmed_at IS NULL) = (confirmed_amount IS NULL) AND (confirmed_at IS NULL) = (confirmed_by IS NULL) AND (confirmed_at IS NOT NULL OR fee_transaction_id IS NULL)");
 
                             t.HasCheckConstraint("ck_bank_receipts_confirmed_amount", "confirmed_amount IS NULL OR confirmed_amount >= 0");
+
+                            t.HasCheckConstraint("ck_bank_receipts_id_uuid_v7", "(get_byte(uuid_send(\"id\"), 6) >> 4) = 7 AND (get_byte(uuid_send(\"id\"), 8) & 192) = 128");
                         });
                 });
 
@@ -1185,6 +1418,8 @@ namespace Smena.Server.Database.Migrations
 
                     b.ToTable("devices", null, t =>
                         {
+                            t.HasCheckConstraint("ck_devices_id_uuid_v7", "(get_byte(uuid_send(\"id\"), 6) >> 4) = 7 AND (get_byte(uuid_send(\"id\"), 8) & 192) = 128");
+
                             t.HasCheckConstraint("ck_devices_token_hash", "octet_length(token_hash) = 32");
                         });
                 });
@@ -1232,6 +1467,8 @@ namespace Smena.Server.Database.Migrations
                     b.ToTable("employees", null, t =>
                         {
                             t.HasCheckConstraint("ck_employees_hourly_rate", "hourly_rate >= 0");
+
+                            t.HasCheckConstraint("ck_employees_id_uuid_v7", "(get_byte(uuid_send(\"id\"), 6) >> 4) = 7 AND (get_byte(uuid_send(\"id\"), 8) & 192) = 128");
 
                             t.HasCheckConstraint("ck_employees_telegram_id", "telegram_id > 0");
                         });
@@ -1444,6 +1681,8 @@ namespace Smena.Server.Database.Migrations
 
                     b.ToTable("photos", null, t =>
                         {
+                            t.HasCheckConstraint("ck_photos_id_uuid_v7", "(get_byte(uuid_send(\"id\"), 6) >> 4) = 7 AND (get_byte(uuid_send(\"id\"), 8) & 192) = 128");
+
                             t.HasCheckConstraint("ck_photos_pasted_not_stale", "NOT (pasted_at_cashier AND is_stale)");
 
                             t.HasCheckConstraint("ck_photos_sha256", "octet_length(sha256) = 32");
@@ -1479,7 +1718,10 @@ namespace Smena.Server.Database.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_photo_sessions_token");
 
-                    b.ToTable("photo_sessions", (string)null);
+                    b.ToTable("photo_sessions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_photo_sessions_id_uuid_v7", "(get_byte(uuid_send(\"id\"), 6) >> 4) = 7 AND (get_byte(uuid_send(\"id\"), 8) & 192) = 128");
+                        });
                 });
 
             modelBuilder.Entity("Smena.Server.Root.RootUser", b =>
@@ -1523,7 +1765,10 @@ namespace Smena.Server.Database.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_root_users_username");
 
-                    b.ToTable("root_users", (string)null);
+                    b.ToTable("root_users", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_root_users_id_uuid_v7", "(get_byte(uuid_send(\"id\"), 6) >> 4) = 7 AND (get_byte(uuid_send(\"id\"), 8) & 192) = 128");
+                        });
                 });
 
             modelBuilder.Entity("Smena.Server.Settings.ClubSettings", b =>
@@ -1539,6 +1784,15 @@ namespace Smena.Server.Database.Migrations
                     b.Property<string>("ObligationsPlan")
                         .HasColumnType("text")
                         .HasColumnName("obligations_plan");
+
+                    b.Property<string>("OpexPlan")
+                        .HasColumnType("text")
+                        .HasColumnName("opex_plan");
+
+                    b.Property<decimal?>("UsnBankReservePercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("usn_bank_reserve_percent");
 
                     b.Property<int>("MaxEmployeesPerShift")
                         .HasColumnType("integer")
@@ -1600,6 +1854,8 @@ namespace Smena.Server.Database.Migrations
                             t.HasCheckConstraint("ck_club_settings_singleton", "id = 1");
 
                             t.HasCheckConstraint("ck_club_settings_time_zone", "(timestamptz '2000-01-01 00:00:00+00' AT TIME ZONE time_zone_id) IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_club_settings_usn_bank_reserve_percent", "usn_bank_reserve_percent BETWEEN 0.01 AND 100");
                         });
 
                     b.HasData(
@@ -1691,6 +1947,8 @@ namespace Smena.Server.Database.Migrations
                     b.ToTable("shifts", null, t =>
                         {
                             t.HasCheckConstraint("ck_shifts_amounts", "fact_cash >= 0 AND fact_non_cash >= 0 AND sklad_cash >= 0 AND sklad_non_cash >= 0 AND langame_cash >= 0 AND langame_non_cash >= 0 AND fact_safe >= 0 AND cash_float >= 0");
+
+                            t.HasCheckConstraint("ck_shifts_id_uuid_v7", "(get_byte(uuid_send(\"id\"), 6) >> 4) = 7 AND (get_byte(uuid_send(\"id\"), 8) & 192) = 128");
                         });
                 });
 

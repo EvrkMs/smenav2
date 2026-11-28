@@ -35,6 +35,10 @@ public sealed class ClubSettings
 
     public string? ObligationsPlan { get; set; }
 
+    public string? OpexPlan { get; set; }
+
+    public decimal? UsnBankReservePercent { get; set; }
+
     // ---- Telegram. Всё необязательно: не задан чат — сообщения этого вида не создаются. ----
 
     /// <summary>Чат администраторов: отчёты, сейф, расходы (у каждого своя тема).</summary>
@@ -86,6 +90,8 @@ internal sealed class ClubSettingsConfiguration : IEntityTypeConfiguration<ClubS
             table.HasCheckConstraint("ck_club_settings_max_hours", "max_hours_per_shift >= 1");
             table.HasCheckConstraint("ck_club_settings_min_photos", "min_shift_photos >= 0");
             table.HasCheckConstraint("ck_club_settings_photo_age", "photo_max_age_hours >= 1");
+            table.HasCheckConstraint("ck_club_settings_usn_bank_reserve_percent",
+                "usn_bank_reserve_percent BETWEEN 0.01 AND 100");
 
             // Перевод времени в указанный пояс падает с ошибкой, если пояса не существует:
             // опечатку при ручной правке база не примет.
@@ -97,6 +103,7 @@ internal sealed class ClubSettingsConfiguration : IEntityTypeConfiguration<ClubS
         builder.HasKey(static settings => settings.Id);
         builder.Property(static settings => settings.Id).ValueGeneratedNever();
         builder.Property(static settings => settings.TimeZoneId).HasMaxLength(64);
+        builder.Property(static settings => settings.UsnBankReservePercent).HasPrecision(5, 2);
         builder.Ignore(static settings => settings.HasTelegram);
         builder.Ignore(static settings => settings.ReportsRoute);
         builder.Ignore(static settings => settings.SafeRoute);

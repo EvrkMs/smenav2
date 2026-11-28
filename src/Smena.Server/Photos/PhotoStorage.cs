@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Extensions.Options;
 
 namespace Smena.Server.Photos;
@@ -71,15 +70,9 @@ public sealed partial class PhotoStorage
         return path;
     }
 
-    /// <summary>Сохраняет файл и возвращает путь для записи в базу.</summary>
-    public async Task<string> SaveAsync(Guid photoId, DateTimeOffset now, ReadOnlyMemory<byte> jpeg, CancellationToken cancellationToken)
+    /// <summary>Сохраняет файл по относительному пути снимка.</summary>
+    internal async Task SaveAsync(string relativePath, ReadOnlyMemory<byte> jpeg, CancellationToken cancellationToken)
     {
-        // По каталогу на месяц: в одном каталоге не копятся тысячи файлов,
-        // и старое легко найти или убрать руками.
-        var relativePath = string.Create(
-            CultureInfo.InvariantCulture,
-            $"{now.UtcDateTime:yyyy}/{now.UtcDateTime:MM}/{photoId:N}.jpg");
-
         var path = FullPath(relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
@@ -96,8 +89,6 @@ public sealed partial class PhotoStorage
             File.Delete(temporary);
             throw;
         }
-
-        return relativePath;
     }
 
     /// <summary>

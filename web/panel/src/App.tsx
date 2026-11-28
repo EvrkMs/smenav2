@@ -7,6 +7,7 @@ import Overview from './features/overview/Overview';
 import Operations from './features/operations/Operations';
 import Shifts from './features/shifts/Shifts';
 import Employees from './features/team/Employees';
+import Payroll from './features/team/Payroll';
 import Money from './features/bank/Money';
 import Categories from './features/settings/Categories';
 import { ClubSettings } from './features/settings/Settings';
@@ -16,7 +17,7 @@ import Inventory from './features/team/Inventory';
 import OpeningBalances from './features/settings/OpeningBalances';
 import { CashFlow } from './features/finance/Reports';
 import { Ebitda } from './features/finance/Ebitda';
-import Obligations from './features/finance/Obligations';
+import Opex from './features/finance/Opex';
 import './App.css';
 import './Console.css';
 
@@ -32,7 +33,6 @@ const reportTabs = [
 ] as const;
 
 const secondaryTabs = [
-  { key: 'obligations', label: 'Обязательства', component: Obligations },
   { key: 'employees', label: 'Сотрудники', component: Employees },
   { key: 'money', label: 'Банк', component: Money },
   { key: 'inventory', label: 'Инвентаризация', component: Inventory },
@@ -40,7 +40,7 @@ const secondaryTabs = [
 
 const settingsTabs = [
   { key: 'settings', label: 'Клуб', component: ClubSettings },
-  { key: 'categories', label: 'Категории', component: Categories },
+  { key: 'categories', label: 'Атрибуты', component: Categories },
   { key: 'opening-balances', label: 'Стартовые остатки', component: OpeningBalances },
   { key: 'devices', label: 'Устройства кассы', component: Devices },
   { key: 'password', label: 'Пароль', component: Password },
@@ -48,8 +48,8 @@ const settingsTabs = [
 
 const sections = [
   { label: 'Клуб', pages: primaryTabs },
-  { label: 'Финансы', pages: [secondaryTabs[2], secondaryTabs[0], ...reportTabs] },
-  { label: 'Команда', pages: [secondaryTabs[1], secondaryTabs[3]] },
+  { label: 'Финансы', pages: [secondaryTabs[1], { key: 'opex', label: 'OPEX', component: Opex }, ...reportTabs] },
+  { label: 'Команда', pages: [secondaryTabs[0], { key: 'payroll', label: 'Зарплата', component: Payroll }, secondaryTabs[2]] },
   { label: 'Настройки', pages: settingsTabs },
 ] as const;
 
@@ -98,8 +98,6 @@ function Workspace({ user, onLoggedOut }: { user: string; onLoggedOut: () => voi
     const offset = Number(recordPage ?? 0);
     const selectedOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
     content = <Shifts selectedId={selectedId} selectedOffset={selectedOffset} />;
-  } else if (page.key === 'obligations') {
-    content = <Obligations showPayments={recordId === 'payments'} />;
   } else if (page.key === 'operations') {
     content = <Operations selectedId={selectedId} />;
   } else {

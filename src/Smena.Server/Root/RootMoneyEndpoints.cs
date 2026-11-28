@@ -27,6 +27,7 @@ internal static class RootMoneyEndpoints
         api.MapGet("/reports/expenses", GetExpensesAsync);
         api.MapGet("/reports/ebitda", GetEbitdaAsync);
         api.MapPut("/expenses/{id:guid}/category/{categoryId:int}", ChangeExpenseCategoryAsync);
+        api.MapPut("/operations/{id:guid}/attribute", ChangeAttributeAsync);
         api.MapGet("/reports/cash-flow", GetCashFlowAsync);
         api.MapGet("/operations/{id:guid}", GetOperationAsync);
         api.MapPost("/operations/{id:guid}/cancel", CancelOperationAsync);
@@ -56,10 +57,24 @@ internal static class RootMoneyEndpoints
     }
 
     private static async Task<IResult> GetEbitdaAsync(
-        [FromQuery(Name = "from")] DateTimeOffset start, DateTimeOffset until, SmenaDbContext db, CancellationToken cancellationToken)
+        [FromQuery(Name = "from")] DateTimeOffset? from, DateTimeOffset? until,
+        DateOnly? fromDay, DateOnly? throughDay, SmenaDbContext db, CancellationToken cancellationToken)
     {
+        if (fromDay is { } first && throughDay is { } last && first <= last && last < DateOnly.MaxValue)
+        {
+            var settings = await db.ClubSettings.AsNoTracking().SingleAsync(cancellationToken);
+            var zone = settings.GetTimeZone();
+            from = TimeZoneInfo.ConvertTimeToUtc(first.ToDateTime(TimeOnly.MinValue), zone);
+            until = TimeZoneInfo.ConvertTimeToUtc(last.AddDays(1).ToDateTime(TimeOnly.MinValue), zone);
+        }
+
+        if (from is not { } start || until is not { } end || start >= end)
+        {
+            return TypedResults.BadRequest();
+        }
+
         start = start.ToUniversalTime();
-        until = until.ToUniversalTime();
+        end = end.ToUniversalTime();
         var cashWithheldId = SystemCategories.RevenueShortageWithheld.Id;
         var safeShortageId = SystemCategories.SafeShortage.Id;
         var employeeShortageId = SystemCategories.EmployeeShortage.Id;
@@ -67,7 +82,7 @@ internal static class RootMoneyEndpoints
         // В EBITDA выручка остаётся фактической. Зачёт недостачи уменьшает расходы,
         // а деньги, выбывшие из сейфа, входят отдельной строкой.
         var totals = await db.AccountMovements
-            .Where(row => !row.IsCancelled && row.OccurredAt >= start && row.OccurredAt < until
+            .Where(row => !row.IsCancelled && row.OccurredAt >= start && row.OccurredAt < end
                 && (row.AccountKind == AccountKind.Revenue && row.CategoryId != cashWithheldId
                     || row.AccountKind == AccountKind.Expense
                     || row.OperationType == OperationType.ShiftClose
@@ -94,7 +109,8 @@ internal static class RootMoneyEndpoints
                 row.CategoryId is { } id ? names.GetValueOrDefault(id) : null,
                 row.AccountKind == AccountKind.Revenue,
                 row.Amount,
-                row.AccountKind == AccountKind.Expense && row.CategoryId is not null),
+                row.AccountKind == AccountKind.Expense && row.CategoryId is not null,
+                row.CategoryId is null),
         }).ToArray();
 
         return TypedResults.Ok(report);
@@ -157,10 +173,6 @@ internal static class RootMoneyEndpoints
             return RootEndpoints.Rejected("Выберите действующую категорию расхода для этого счёта.");
         }
 
-        if (category.Id != edit.Source.CategoryId)
-        {
-            operation.SetObligation(null, null);
-        }
         edit.Source.ChangeCategory(category.Id);
         edit.Expense.ChangeCategory(expenseCategoryId);
         edit.Movement.RenameNote(category.Name);
@@ -191,6 +203,66 @@ internal static class RootMoneyEndpoints
             && category.CounterAccountId == SystemAccounts.Expense.Id
             && db.Categories.Any(counter => counter.Id == category.CounterCategoryId
                 && counter.Kind == CategoryKind.Expense && !counter.IsArchived));
+
+    private static (LedgerEntry Entry, CategoryKind Kind)? FindManualAttribute(Operation operation)
+    {
+        if (operation.IsCancelled || operation.Transactions is not [var movement])
+        {
+            return null;
+        }
+
+        var account = operation.Type switch
+        {
+            OperationType.SafeIncome or OperationType.BankIncome => SystemAccounts.Revenue,
+            OperationType.SafeExpense or OperationType.BankExpense => SystemAccounts.Expense,
+            _ => default,
+        };
+        return account.Id != 0 && movement.Entries.SingleOrDefault(entry => entry.AccountId == account.Id) is { } entry
+            ? (entry, account.Kind == AccountKind.Revenue ? CategoryKind.Revenue : CategoryKind.Expense)
+            : null;
+    }
+
+    private static async Task<IResult> ChangeAttributeAsync(
+        Guid id, int? attributeId, SmenaDbContext db, Ledger ledger, CancellationToken cancellationToken)
+    {
+        await using var transaction = await ledger.BeginAsync(cancellationToken);
+        var operation = await db.Operations.Include(item => item.Transactions).ThenInclude(item => item.Entries)
+            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (operation is null)
+        {
+            return TypedResults.NotFound();
+        }
+        if (FindManualAttribute(operation) is not { } edit)
+        {
+            return RootEndpoints.Rejected("Атрибут можно изменить у действующего прихода или расхода.");
+        }
+        if (edit.Entry.CategoryId == attributeId)
+        {
+            return TypedResults.NoContent();
+        }
+
+        var attribute = attributeId is { } selected
+            ? await Category.ManualAttributes(db.Categories, edit.Kind).SingleOrDefaultAsync(item => item.Id == selected, cancellationToken)
+            : null;
+        if (attributeId is not null && attribute is null)
+        {
+            return RootEndpoints.Rejected("Выберите действующий атрибут для этой операции.");
+        }
+
+        if (edit.Kind == CategoryKind.Expense && !OpexEndpoints.IsOpexAttribute(attribute))
+        {
+            var plan = await db.ClubSettings.Select(settings => settings.OpexPlan).SingleAsync(cancellationToken);
+            if (OpexPlan.Read(plan).Items.Any(item => item.OperationIds?.Contains(id) == true))
+            {
+                return RootEndpoints.Rejected("Сначала отвяжите расход от строки плана OPEX.");
+            }
+        }
+
+        edit.Entry.ChangeCategory(attributeId);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return TypedResults.NoContent();
+    }
 
     private static async Task<IResult> GetCashFlowAsync(
         [FromQuery(Name = "from")] DateTimeOffset? from, DateTimeOffset? until,
@@ -241,15 +313,21 @@ internal static class RootMoneyEndpoints
                 IsExpense = movement.OperationType == OperationType.Payout
                     || db.AccountMovements.Any(other => other.TransactionId == movement.TransactionId
                         && other.AccountKind == AccountKind.Expense),
+                Attribute = (
+                    from other in db.AccountMovements
+                    join category in db.Categories on other.CategoryId equals category.Id
+                    where other.TransactionId == movement.TransactionId
+                        && (other.AccountKind == AccountKind.Expense || other.AccountKind == AccountKind.Revenue)
+                    select category.Name).FirstOrDefault(),
             };
 
         var opening = await movements.Where(row => row.OccurredAt < start
-                || row.OperationType == OperationType.Opening && row.OccurredAt < end)
+                || row.OperationType == OperationType.Opening && row.OccurredAt == start)
             .GroupBy(static row => row.AccountKind)
             .Select(static group => new { Account = group.Key, Balance = group.Sum(row => (long)row.SignedAmount) })
             .ToDictionaryAsync(static row => row.Account, static row => row.Balance, cancellationToken);
         var lines = await movements.Where(row => row.OccurredAt >= start && row.OccurredAt < end
-                && row.OperationType != OperationType.Opening)
+                && (row.OperationType != OperationType.Opening || row.OccurredAt > start))
             .ToListAsync(cancellationToken);
         var inTransit = await (
             from receipt in db.BankReceipts
@@ -279,9 +357,10 @@ internal static class RootMoneyEndpoints
                 operation.Key.OperationId,
                 operation.Key.OccurredAt,
                 Name = typeNames[operation.Key.OperationType],
-                Revenue = operation.Where(static line => line.IsRevenue).Sum(static line => (long)line.SignedAmount),
-                Expenses = operation.Where(static line => line.IsExpense).Sum(static line => -(long)line.SignedAmount),
-                OtherChange = operation.Where(static line => !line.IsRevenue && !line.IsExpense && !line.IsTransfer)
+                Revenue = operation.Where(static line => line.IsRevenue && line.Attribute != null).Sum(static line => (long)line.SignedAmount),
+                Expenses = operation.Where(static line => line.IsExpense && (line.Attribute != null || line.OperationType == OperationType.Payout))
+                    .Sum(static line => -(long)line.SignedAmount),
+                OtherChange = operation.Where(static line => !line.IsTransfer && line.Attribute == null && line.OperationType != OperationType.Payout)
                     .Sum(static line => (long)line.SignedAmount),
                 operation.Key.Comment,
                 Notes = operation.Select(static line => line.Note).Where(static note => !string.IsNullOrWhiteSpace(note))
@@ -299,13 +378,24 @@ internal static class RootMoneyEndpoints
                 IsSafe = row.AccountKind == AccountKind.Safe,
                 Amount = row.SignedAmount,
                 IsObligation = row.CategoryId == SystemCategories.SafeObligation.Id || row.CategoryId == SystemCategories.BankObligation.Id,
-                Group = row.IsTransfer ? "transfer"
+                Group = row.OperationType == OperationType.Opening ? "opening"
+                    : row.IsTransfer ? "transfer"
                     : row.CategoryId == SystemCategories.BankFee.Id ? "fee"
                     : row.CategoryId == SystemCategories.SafeShortage.Id ? "shortage"
+                    : row.OperationType == OperationType.Payout ? "payroll"
+                    : (row.IsRevenue || row.IsExpense) && row.Attribute == null ? "other"
                     : row.SignedAmount > 0 ? "income" : "expense",
+                Attribute = row.OperationType == OperationType.Payout ? "ФОТ"
+                    : (row.IsRevenue || row.IsExpense) ? row.Attribute ?? Category.UnassignedAttribute : null,
                 Note = row.Note ?? typeNames[row.OperationType],
                 row.Comment,
             }).ToArray();
+
+        var bankRevenue = lines.Where(static row => row.AccountKind == AccountKind.Bank && row.SignedAmount > 0
+            && row.IsRevenue && !row.IsTransfer).ToArray();
+        // В учёте зачисление эквайринга хранится до комиссии. Комиссия проводится отдельным расходом.
+        var reserveBase = bankRevenue.Where(static row => row.Attribute != null).Sum(static row => (long)row.SignedAmount);
+        var unassignedBankIncome = bankRevenue.Where(static row => row.Attribute == null).Sum(static row => (long)row.SignedAmount);
 
         return TypedResults.Ok(new
         {
@@ -315,6 +405,13 @@ internal static class RootMoneyEndpoints
             Movements = detail,
             InTransit = inTransit,
             settings.TimeZoneId,
+            UsnBankReserve = settings.UsnBankReservePercent is { } rate ? new
+            {
+                Rate = rate,
+                BankRevenue = reserveBase,
+                Amount = decimal.Ceiling(reserveBase * rate / 100m),
+                UnassignedBankIncome = unassignedBankIncome,
+            } : null,
         });
     }
 
@@ -486,6 +583,17 @@ internal static class RootMoneyEndpoints
             expenseCategory = new ExpenseCategoryEdit(edit.Source.CategoryId, choices);
         }
 
+        OperationAttributeResponse? attribute = null;
+        if (FindManualAttribute(operation) is { } manual)
+        {
+            var choices = await Category.ManualAttributes(db.Categories.AsNoTracking(), manual.Kind)
+                .OrderBy(category => category.Name)
+                .Select(category => new ExpenseCategoryChoice(category.Id, category.Name))
+                .ToListAsync(cancellationToken);
+            attribute = new OperationAttributeResponse(manual.Entry.CategoryId,
+                manual.Entry.CategoryId is { } idValue ? categoryNames[idValue] : null, choices);
+        }
+
         return TypedResults.Ok(new OperationDetail(
             operation.Id,
             operation.Type,
@@ -498,7 +606,8 @@ internal static class RootMoneyEndpoints
             operation.CancelReason,
             transactions,
             await LoadShiftAsync(db, operation.Id, cancellationToken),
-            expenseCategory));
+            expenseCategory,
+            attribute));
     }
 
     private static async Task<ShiftDetail?> LoadShiftAsync(SmenaDbContext db, Guid operationId, CancellationToken cancellationToken)
@@ -622,7 +731,7 @@ internal static class RootMoneyEndpoints
         RootOperationService operations,
         CancellationToken cancellationToken) =>
         RunAsync(key, requestKey => operations.OpeningAsync(
-            request.Target, request.EmployeeId, request.Amount, request.Comment, requestKey, RootEndpoints.RootActor(user), cancellationToken));
+            request, requestKey, RootEndpoints.RootActor(user), cancellationToken));
 
     private static Task<IResult> MoveBankAsync(
         bool isIncome,
@@ -632,7 +741,7 @@ internal static class RootMoneyEndpoints
         CashOperationService operations,
         CancellationToken cancellationToken) =>
         RunAsync(key, requestKey => operations.MoveBankAsync(
-            isIncome, request.CategoryId, request.Amount, request.Comment, requestKey, RootEndpoints.RootActor(user), cancellationToken));
+            isIncome, request, requestKey, RootEndpoints.RootActor(user), cancellationToken));
 
     private static async Task<IResult> RunAsync(string? key, Func<Guid, Task<CashOperationResult>> run)
     {
@@ -753,7 +862,9 @@ internal static class RootMoneyEndpoints
             category.IsSystem,
             category.IsArchived,
             category.CounterAccountId is { } accountId ? accountNames.GetValueOrDefault(accountId) : null,
-            category.CounterCategoryId is { } categoryId ? categoryNames.GetValueOrDefault(categoryId) : null)));
+            category.CounterCategoryId is { } categoryId ? categoryNames.GetValueOrDefault(categoryId) : null,
+            category.IsCustomOpex || category.Code?.Contains(".opex.", StringComparison.Ordinal) == true,
+            Category.CanAssignAttribute(category))));
     }
 
     private static async Task<IResult> CreateCategoryAsync(CategoryCreateRequest request, SmenaDbContext db, CancellationToken cancellationToken)
@@ -767,6 +878,12 @@ internal static class RootMoneyEndpoints
         if (string.IsNullOrEmpty(name) || name.Length > Category.NameLength)
         {
             return RootEndpoints.Rejected($"Укажите название категории (до {Category.NameLength} символов).");
+        }
+
+        if ((request.Kind == CategoryKind.Expense || request.Kind == CategoryKind.Revenue)
+            && string.Equals(name, Category.UnassignedAttribute, StringComparison.OrdinalIgnoreCase))
+        {
+            return RootEndpoints.Rejected("Название «Остальное» используется для операций без атрибута.");
         }
 
         var category = Category.Create(request.Kind, name);
@@ -827,7 +944,8 @@ internal static class RootMoneyEndpoints
         }
 
         return TypedResults.Ok(new RootCategoryResponse(
-            category.Id, category.Kind, category.Name, IsSystem: false, IsArchived: false, CounterAccount: null, CounterCategory: null));
+            category.Id, category.Kind, category.Name, IsSystem: false, IsArchived: false, CounterAccount: null, CounterCategory: null,
+            CanAssign: Category.CanAssignAttribute(category)));
     }
 
     private static async Task<IResult> UpdateCategoryAsync(
@@ -851,6 +969,12 @@ internal static class RootMoneyEndpoints
         if (string.IsNullOrEmpty(name) || name.Length > Category.NameLength)
         {
             return RootEndpoints.Rejected($"Укажите название категории (до {Category.NameLength} символов).");
+        }
+
+        if ((category.Kind == CategoryKind.Expense || category.Kind == CategoryKind.Revenue)
+            && string.Equals(name, Category.UnassignedAttribute, StringComparison.OrdinalIgnoreCase) && name != category.Name)
+        {
+            return RootEndpoints.Rejected("Название «Остальное» используется для операций без атрибута.");
         }
 
         category.Name = name;

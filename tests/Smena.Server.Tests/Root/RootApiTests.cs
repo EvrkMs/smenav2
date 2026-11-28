@@ -28,7 +28,80 @@ public sealed class RootApiTests(SmenaApp app) : IAsyncLifetime
     // ---- Вход ----
 
     [Fact]
-    public async Task Obligation_payment_is_assigned_once_without_posting_more_money()
+    public async Task Cash_movements_use_the_same_optional_attribute_without_changing_balances()
+    {
+        using var root = await app.CreateRootClientAsync();
+        using var cashier = app.CreateCashierClient();
+        await OkAsync(root, "/api/root/opening", new OpeningRequest(OpeningTarget.Safe, null, 1000, null));
+        using var created = await PostAsync(root, "/api/root/opex/categories", new { Name = "Уборка" });
+        var attributeId = (await ReadAsync<JsonElement>(created)).GetProperty("id").GetInt32();
+        var attributes = await GetAsync<List<CategoryResponse>>(cashier, "/api/categories?kind=expenseAttribute");
+        Assert.Contains(attributes, item => item.Id == attributeId && item.IsOpex);
+
+        var safe = await OkAsync(cashier, "/api/safe/expense", new { Amount = 100, AttributeId = attributeId });
+        var bank = await OkAsync(root, "/api/root/bank/expense", new { Amount = 300 });
+        const string cashFlow = "/api/root/reports/cash-flow?fromDay=2000-01-01&throughDay=2099-12-31";
+        const string ebitda = "/api/root/reports/ebitda?from=2000-01-01T00:00:00Z&until=2100-01-01T00:00:00Z";
+        var before = await GetAsync<JsonElement>(root, cashFlow);
+        Assert.Contains(before.GetProperty("movements").EnumerateArray(), row =>
+            row.GetProperty("operationId").GetGuid() == bank && row.GetProperty("group").GetString() == "other");
+        Assert.Contains(await GetAsync<EbitdaLineResponse[]>(root, ebitda), row => row.IsUnassigned && row.Amount == 300);
+        var balances = await GetAsync<OverviewResponse>(root, "/api/root/overview");
+
+        using var changed = await root.PutAsync(Url($"/api/root/operations/{bank}/attribute?attributeId={attributeId}"), null, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+        var after = await GetAsync<JsonElement>(root, cashFlow);
+        var attributed = after.GetProperty("movements").EnumerateArray()
+            .Where(row => row.GetProperty("group").GetString() != "opening").ToArray();
+        Assert.Equal(2, attributed.Length);
+        Assert.All(attributed, row =>
+            Assert.Equal("Уборка", row.GetProperty("attribute").GetString()));
+        Assert.Contains(await GetAsync<EbitdaLineResponse[]>(root, ebitda), row => row.CategoryId == attributeId && row.Amount == 400);
+        var plan = await GetAsync<JsonElement>(root, "/api/root/opex");
+        Assert.Equal(new[] { safe, bank }.Order(), plan.GetProperty("payments").EnumerateArray()
+            .Select(row => row.GetProperty("operationId").GetGuid()).Order());
+
+        using var cleared = await root.PutAsync(Url($"/api/root/operations/{safe}/attribute"), null, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, cleared.StatusCode);
+        var detail = await GetAsync<OperationDetail>(root, $"/api/root/operations/{safe}");
+        Assert.Null(Assert.IsType<OperationAttributeResponse>(detail.Attribute).Id);
+        var finalBalances = await GetAsync<OverviewResponse>(root, "/api/root/overview");
+        Assert.Equal(balances.Safe, finalBalances.Safe);
+        Assert.Equal(balances.BankConfirmed, finalBalances.BankConfirmed);
+    }
+
+    [Fact]
+    public async Task Backdated_bank_opening_counts_from_the_start_of_the_selected_club_day()
+    {
+        using var root = await app.CreateRootClientAsync();
+        var request = new OpeningRequest(OpeningTarget.Bank, null, 120000, null, new DateOnly(2000, 11, 15));
+        using var future = await PostAsync(root, "/api/root/opening", request with { Date = DateOnly.MaxValue });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, future.StatusCode);
+
+        var id = await OkAsync(root, "/api/root/opening", request);
+        var operation = await GetAsync<OperationDetail>(root, $"/api/root/operations/{id}");
+        Assert.Equal(new DateTimeOffset(2000, 11, 14, 21, 0, 0, TimeSpan.Zero), operation.OccurredAt);
+
+        const string flow = "/api/root/reports/cash-flow";
+        var before = await GetAsync<JsonElement>(root, flow + "?fromDay=2000-11-01&throughDay=2000-11-14");
+        Assert.Equal(0, before.GetProperty("openingBank").GetInt64());
+        Assert.Empty(before.GetProperty("movements").EnumerateArray());
+
+        var month = await GetAsync<JsonElement>(root, flow + "?fromDay=2000-11-01&throughDay=2000-11-23");
+        Assert.Equal(0, month.GetProperty("openingBank").GetInt64());
+        var movement = Assert.Single(month.GetProperty("movements").EnumerateArray());
+        Assert.Equal("opening", movement.GetProperty("group").GetString());
+        Assert.Equal(120000, movement.GetProperty("amount").GetInt32());
+
+        var fromOpening = await GetAsync<JsonElement>(root, flow + "?fromDay=2000-11-15&throughDay=2000-11-23");
+        Assert.Equal(120000, fromOpening.GetProperty("openingBank").GetInt64());
+        Assert.Empty(fromOpening.GetProperty("movements").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Obligation_payment_is_assigned_once_without_posting_more_money(bool legacyCategory)
     {
         using var root = await app.CreateRootClientAsync();
         var month = new DateOnly(2026, 11, 1);
@@ -38,8 +111,14 @@ public sealed class RootApiTests(SmenaApp app) : IAsyncLifetime
             PayrollAmount = 0, PayrollDays = Array.Empty<int>(), Items = new[] { rent } };
         using var saved = await root.PutAsJsonAsync(Url("/api/root/obligations"), plan, Json, Ct);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-        var id = await OkAsync(root, "/api/root/bank/expense",
-            new SafeMoveRequest(SystemCategories.BankObligation.Id, 4000, "Часть аренды"));
+        var categoryId = SystemCategories.BankObligation.Id;
+        if (!legacyCategory)
+        {
+            var categories = await GetAsync<List<RootCategoryResponse>>(root, "/api/root/categories");
+            categoryId = Assert.Single(categories, c => c is { Kind: CategoryKind.BankExpense, Name: "Аренда", IsOpex: true }).Id;
+        }
+
+        var id = await OkAsync(root, "/api/root/bank/expense", new SafeMoveRequest(categoryId, 4000, "Часть аренды"));
         var url = Url($"/api/root/obligations/payments/{id}");
         var link = new { ObligationId = rent.Id, Month = month, PreviousId = (Guid?)null, PreviousMonth = (DateOnly?)null };
         using var assigned = await root.PutAsJsonAsync(url, link, Json, Ct);
@@ -55,8 +134,15 @@ public sealed class RootApiTests(SmenaApp app) : IAsyncLifetime
         var cashFlow = await GetAsync<JsonElement>(root,
             "/api/root/reports/cash-flow?fromDay=2000-01-01&throughDay=2099-12-31");
         var movement = Assert.Single(cashFlow.GetProperty("movements").EnumerateArray());
-        Assert.True(movement.GetProperty("isObligation").GetBoolean());
+        Assert.Equal("expense", movement.GetProperty("group").GetString());
         Assert.Equal(-4000, movement.GetProperty("amount").GetInt32());
+        if (!legacyCategory)
+        {
+            Assert.Equal("Аренда", payment.GetProperty("category").GetString());
+            var ebitda = await GetAsync<EbitdaLineResponse[]>(root,
+                "/api/root/reports/ebitda?from=2000-01-01T00:00:00Z&until=2100-01-01T00:00:00Z");
+            Assert.Contains(ebitda, line => line.Category == "Аренда" && !line.IsRevenue && line.Amount == 4000);
+        }
         Assert.Equal(1, await app.QueryDatabaseAsync(db => db.Operations.CountAsync(Ct)));
         using var cancelled = await PostAsync(root, $"/api/root/operations/{id}/cancel", new CancelRequest("Отмена оплаты"));
         Assert.True(cancelled.IsSuccessStatusCode);
@@ -284,26 +370,26 @@ public sealed class RootApiTests(SmenaApp app) : IAsyncLifetime
     {
         using var root = await app.CreateRootClientAsync();
 
-        using var noCounter = await PostAsync(root, "/api/root/categories", new CategoryCreateRequest(CategoryKind.BankExpense, "Аренда", null));
+        using var noCounter = await PostAsync(root, "/api/root/categories", new CategoryCreateRequest(CategoryKind.BankExpense, "Аренда склада", null));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, noCounter.StatusCode);
 
-        using var created = await PostAsync(root, "/api/root/categories", new CategoryCreateRequest(CategoryKind.BankExpense, "Аренда", "expense"));
+        using var created = await PostAsync(root, "/api/root/categories", new CategoryCreateRequest(CategoryKind.BankExpense, "Аренда склада", "expense"));
         var rent = await ReadAsync<RootCategoryResponse>(created);
-        using var duplicate = await PostAsync(root, "/api/root/categories", new CategoryCreateRequest(CategoryKind.BankExpense, "Аренда", "expense"));
+        using var duplicate = await PostAsync(root, "/api/root/categories", new CategoryCreateRequest(CategoryKind.BankExpense, "Аренда склада", "expense"));
         Assert.True(rent.Id >= 1000);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, duplicate.StatusCode);
 
         // Категория расходов с тем же названием создалась сама — по ней строится P&L.
         var categories = await GetAsync<List<RootCategoryResponse>>(root, "/api/root/categories");
         var stored = categories.Single(c => c.Id == rent.Id);
-        Assert.Equal(("Расходы", "Аренда"), (stored.CounterAccount, stored.CounterCategory));
-        Assert.Contains(categories, c => c is { Kind: CategoryKind.Expense, Name: "Аренда", IsSystem: false });
+        Assert.Equal(("Расходы", "Аренда склада"), (stored.CounterAccount, stored.CounterCategory));
+        Assert.Contains(categories, c => c is { Kind: CategoryKind.Expense, Name: "Аренда склада", IsSystem: false });
 
         using var noComment = await PostAsync(root, "/api/root/bank/expense", new SafeMoveRequest(rent.Id, 40000, null));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, noComment.StatusCode);
         var operationId = await OkAsync(root, "/api/root/bank/expense", new SafeMoveRequest(rent.Id, 40000, "аренда за ноябрь"));
         using var internetCreated = await PostAsync(root, "/api/root/categories",
-            new CategoryCreateRequest(CategoryKind.BankExpense, "Интернет", "expense"));
+            new CategoryCreateRequest(CategoryKind.BankExpense, "Интернет склада", "expense"));
         var internet = await ReadAsync<RootCategoryResponse>(internetCreated);
 
         var operationPath = $"/api/root/operations/{operationId}";
@@ -321,7 +407,7 @@ public sealed class RootApiTests(SmenaApp app) : IAsyncLifetime
         Assert.Equal(operation.Comment, updated.Comment);
         var movement = Assert.Single(updated.Transactions);
         Assert.Equal(40000, movement.Amount);
-        Assert.All(movement.Entries, entry => Assert.Equal("Интернет", entry.Category));
+        Assert.All(movement.Entries, entry => Assert.Equal("Интернет склада", entry.Category));
 
         Assert.Equal(-40000, await BalanceAsync(SystemAccounts.Bank));
         Assert.Equal(40000, await BalanceAsync(SystemAccounts.Expense));
@@ -386,6 +472,31 @@ public sealed class RootApiTests(SmenaApp app) : IAsyncLifetime
     }
 
     // ---- Операции и отмена ----
+
+    [Fact]
+    public async Task Usn_reserve_uses_gross_confirmed_acquiring_on_credit_date()
+    {
+        using var root = await app.CreateRootClientAsync();
+        using var cashier = app.CreateCashierClient();
+        var settings = await GetAsync<SettingsBody>(root, "/api/root/settings");
+        using var saved = await root.PutAsJsonAsync("/api/root/settings", settings with { UsnBankReservePercent = 6m }, Json, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
+
+        var employee = await CreateEmployeeAsync(root, 1001, "Иван", 200);
+        await CloseShiftAsync(cashier, employee, factSafe: 0);
+        var receipt = Assert.Single(await GetAsync<List<ReceiptResponse>>(root, "/api/root/bank/receipts?pending=true"));
+        const string report = "/api/root/reports/cash-flow?fromDay=2000-01-01&throughDay=2000-01-01";
+        var before = await GetAsync<JsonElement>(root, report);
+        Assert.Equal(0m, before.GetProperty("usnBankReserve").GetProperty("amount").GetDecimal());
+
+        using var confirmed = await PostAsync(root, $"/api/root/bank/receipts/{receipt.Id}/confirm",
+            new ReceiptConfirmRequest(11750, new DateTimeOffset(2000, 1, 1, 12, 0, 0, TimeSpan.Zero)));
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        var after = await GetAsync<JsonElement>(root, report);
+        var reserve = after.GetProperty("usnBankReserve");
+        Assert.Equal(12000, reserve.GetProperty("bankRevenue").GetInt64());
+        Assert.Equal(720m, reserve.GetProperty("amount").GetDecimal());
+    }
 
     [Fact]
     public async Task Operation_is_listed_shown_in_detail_and_cancelled_with_a_reason()

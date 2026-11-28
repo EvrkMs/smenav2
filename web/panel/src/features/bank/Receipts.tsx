@@ -5,7 +5,15 @@ import { useCall, useLoad } from '../../api/hooks';
 import { Button, Checkbox, NumberField, Panel, TextField } from '../../components/ui/primitives';
 import { useConfirm } from '../../components/ui/ConfirmDialog';
 import { useToast } from '../../components/ui/Toast';
-import { formatDate, formatDateTime, formatMoney, parseIntSafe } from '../../lib/format';
+import { formatDateTime, formatMoney, parseIntSafe } from '../../lib/format';
+
+const localDateTimeFormat = new Intl.DateTimeFormat('sv-SE', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function toDateTimeField(value: Date) {
+  return localDateTimeFormat.format(value).replace(' ', 'T');
+}
 
 /**
  * Зачисления в банк: безнал смен и инкассации. Деньги считаются «в пути», пока
@@ -41,7 +49,7 @@ export default function Receipts({ onConfirmed }: { onConfirmed: () => void }) {
               </button>
             ))}
           </div>
-          {selected ? <ReceiptDetails key={selected.id} receipt={selected} onChanged={refresh} /> :
+          {selected ? <ReceiptDetails key={selected.id + (selected.confirmedAt ?? '')} receipt={selected} onChanged={refresh} /> :
             <p className="muted">Выберите зачисление для сверки с выпиской.</p>}
         </div>
       )}
@@ -54,21 +62,23 @@ function ReceiptDetails({ receipt, onChanged }: { receipt: Receipt; onChanged: (
   const toast = useToast();
   const confirm = useConfirm();
   const [amount, setAmount] = useState(String(receipt.expectedAmount ?? receipt.amount));
-  const [today] = useState(() => new Intl.DateTimeFormat('sv-SE').format(new Date()));
-  const [creditedDate, setCreditedDate] = useState('');
+  const [creditedLocal, setCreditedLocal] = useState(() =>
+    receipt.expectedAt ? toDateTimeField(new Date(receipt.expectedAt)) : '');
   const [busy, setBusy] = useState(false);
 
   const confirmReceipt = async () => {
     const value = parseIntSafe(amount, -1);
     if (value < 0 || amount === '') return toast('error', 'Введите зачисленную сумму.');
-    if (!creditedDate) return toast('error', 'Укажите дату зачисления по выписке.');
-    const creditedAt = new Date(`${creditedDate}T00:00:00`).toISOString();
+    const credited = new Date(creditedLocal);
+    if (Number.isNaN(credited.getTime())) return toast('error', 'Укажите дату и время зачисления по выписке.');
+    if (credited.getTime() > Date.now()) return toast('error', 'Дата и время зачисления не могут быть в будущем.');
+    const creditedAt = credited.toISOString();
 
     const fee = receipt.amount - value;
     const ok = await confirm({
       title: 'Подтверждение зачисления',
       message:
-        `Зачислено ${formatMoney(value)} ₽ · ${formatDate(creditedAt)}. Отправлено ${formatMoney(receipt.amount)} ₽.` +
+        `Зачислено ${formatMoney(value)} ₽ · ${formatDateTime(creditedAt)}. Отправлено ${formatMoney(receipt.amount)} ₽.` +
         (fee > 0 ? `\nКомиссия ${formatMoney(fee)} ₽ уйдёт в расходы.` : '\nБез комиссии.'),
     });
     if (!ok) return;
@@ -103,15 +113,15 @@ function ReceiptDetails({ receipt, onChanged }: { receipt: Receipt; onChanged: (
       <p className="muted">{formatDateTime(receipt.sentAt)}{receipt.note && ` · ${receipt.note}`}</p>
       <dl className="detail-grid">
         <div><dt>Отправлено</dt><dd>{formatMoney(receipt.amount)} ₽</dd></div>
-        <div><dt>Ожидается</dt><dd>{formatDate(receipt.expectedAt)}</dd></div>
+        <div><dt>Ожидается</dt><dd>{formatDateTime(receipt.expectedAt)}</dd></div>
         <div><dt>По расчёту</dt><dd>{receipt.expectedAmount === null ? '—' : `${formatMoney(receipt.expectedAmount)} ₽`}</dd></div>
       </dl>
         {receipt.confirmedAt ? (
           <div className="flex flex-wrap items-end gap-3">
             <div className="tabular">
               {formatMoney(receipt.confirmedAmount ?? 0)} ₽
-              <div>Зачислено: {formatDate(receipt.creditedAt)}</div>
-              <div className="muted">Подтверждено: {formatDate(receipt.confirmedAt)}</div>
+              <div>Зачислено: {formatDateTime(receipt.creditedAt)}</div>
+              <div className="muted">Подтверждено: {formatDateTime(receipt.confirmedAt)}</div>
             </div>
             <Button variant="ghost" className="btn-small" disabled={busy} onClick={unconfirm}>
               Отменить
@@ -123,11 +133,11 @@ function ReceiptDetails({ receipt, onChanged }: { receipt: Receipt; onChanged: (
               <NumberField value={amount} maxDigits={8} onValueChange={setAmount} label="Зачислено, ₽" />
             </div>
             <TextField
-              label="Дата по выписке"
-              type="date"
-              value={creditedDate}
-              max={today}
-              onChange={(event) => setCreditedDate(event.target.value)}
+              label="Дата и время по выписке"
+              type="datetime-local"
+              value={creditedLocal}
+              max={toDateTimeField(new Date())}
+              onChange={(event) => setCreditedLocal(event.target.value)}
             />
             <Button className="btn-small" disabled={busy} onClick={confirmReceipt}>
               Зачислено

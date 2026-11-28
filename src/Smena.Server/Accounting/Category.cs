@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Smena.Core.Accounting;
@@ -12,6 +13,7 @@ public sealed class Category
 {
     public const int NameLength = 100;
     public const int CodeLength = 50;
+    internal const string UnassignedAttribute = "Остальное";
 
     private Category()
     {
@@ -41,9 +43,22 @@ public sealed class Category
     /// <summary>Вместо удаления: на категорию ссылаются проводки.</summary>
     public bool IsArchived { get; set; }
 
+    public bool IsCustomOpex { get; internal set; }
+
     public bool IsSystem => Code is not null;
 
     public CategoryRef Ref => new(Id, Kind);
+
+    private static readonly Expression<Func<Category, bool>> ManualAttributeFilter = category =>
+        (category.Kind == CategoryKind.Expense || category.Kind == CategoryKind.Revenue) && !category.IsArchived
+        && (category.Code == null || category.Id == SystemCategories.RevenueOther.Id
+            || category.Id == SystemCategories.ExpenseHousehold.Id || category.Id == SystemCategories.ExpenseBankFee.Id
+            || category.Code.StartsWith("expense.opex."));
+
+    internal static readonly Func<Category, bool> CanAssignAttribute = ManualAttributeFilter.Compile();
+
+    internal static IQueryable<Category> ManualAttributes(IQueryable<Category> categories, CategoryKind kind) =>
+        categories.Where(ManualAttributeFilter).Where(category => category.Kind == kind);
 
     /// <summary>Категория, которую root заводит в панели.</summary>
     public static Category Create(CategoryKind kind, string name)
@@ -201,7 +216,24 @@ public static class SystemCategories
         Category.System(ObligationExpense, "expense.obligation", "Обязательство"),
         Category.System(SafeObligation, "safe.obligation", "Обязательство", SystemAccounts.Expense, ObligationExpense),
         Category.System(BankObligation, "bank.obligation", "Обязательство", SystemAccounts.Expense, ObligationExpense),
+        ..Opex(38, "rent", "Аренда"),
+        ..Opex(41, "utilities", "Коммунальные услуги"),
+        ..Opex(44, "internet", "Интернет"),
+        ..Opex(47, "security", "Охрана"),
+        ..Opex(50, "maintenance", "Текущее обслуживание"),
+        ..Opex(53, "other", "Операционка"),
     ];
+
+    private static Category[] Opex(int id, string code, string name)
+    {
+        var expense = new CategoryRef(id, CategoryKind.Expense);
+        return
+        [
+            Category.System(expense, $"expense.opex.{code}", name),
+            Category.System(new CategoryRef(id + 1, CategoryKind.SafeExpense), $"safe.opex.{code}", name, SystemAccounts.Expense, expense),
+            Category.System(new CategoryRef(id + 2, CategoryKind.BankExpense), $"bank.opex.{code}", name, SystemAccounts.Expense, expense),
+        ];
+    }
 }
 
 internal sealed class CategoryConfiguration : IEntityTypeConfiguration<Category>

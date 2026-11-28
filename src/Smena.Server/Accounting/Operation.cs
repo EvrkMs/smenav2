@@ -153,7 +153,7 @@ public sealed class LedgerEntry
 
     public int? CategoryId { get; private set; }
 
-    internal void ChangeCategory(int categoryId) => CategoryId = categoryId;
+    internal void ChangeCategory(int? categoryId) => CategoryId = categoryId;
 
     internal static LedgerEntry FromLeg(in Leg leg) => new()
     {

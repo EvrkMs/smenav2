@@ -46,6 +46,7 @@ internal static class RootEndpoints
 
         api.MapRootMoneyApi();
         api.MapObligationsApi();
+        api.MapOpexApi();
         return routes;
     }
 
@@ -305,11 +306,17 @@ internal static class RootEndpoints
             settings.TelegramSafeThreadId,
             settings.TelegramExpensesThreadId,
             settings.TelegramSalaryChatId,
-            channels));
+            channels,
+            settings.UsnBankReservePercent));
     }
 
     private static async Task<IResult> UpdateSettingsAsync(SettingsBody request, SmenaDbContext db, CancellationToken cancellationToken)
     {
+        if (request.UsnBankReservePercent is { } rate && (rate is < 0.01m or > 100m || rate != decimal.Round(rate, 2)))
+        {
+            return Rejected("Укажите ставку УСН от 0,01 до 100 % с точностью до двух знаков.");
+        }
+
         if (string.IsNullOrWhiteSpace(request.TimeZoneId) || !TimeZoneInfo.TryFindSystemTimeZoneById(request.TimeZoneId, out _))
         {
             return Rejected("Неизвестный часовой пояс. Пример: Europe/Moscow.");
@@ -327,6 +334,7 @@ internal static class RootEndpoints
         settings.TelegramSafeThreadId = request.TelegramSafeThreadId;
         settings.TelegramExpensesThreadId = request.TelegramExpensesThreadId;
         settings.TelegramSalaryChatId = request.TelegramSalaryChatId;
+        settings.UsnBankReservePercent = request.UsnBankReservePercent;
 
         try
         {

@@ -6,9 +6,7 @@ import { Button, Checkbox, Panel } from '../../components/ui/primitives';
 import { formatMoney, signClass } from '../../lib/format';
 
 function periodQuery(from: string, to: string) {
-  const until = new Date(`${to}T00:00:00`);
-  until.setDate(until.getDate() + 1);
-  return new URLSearchParams({ from: new Date(`${from}T00:00:00`).toISOString(), until: until.toISOString() });
+  return new URLSearchParams({ fromDay: from, throughDay: to });
 }
 
 function useReport<T>(load: (query: URLSearchParams) => Promise<T>, from: string, to: string, valid: boolean) {
@@ -24,8 +22,9 @@ export function Ebitda() {
   const { from, to, valid, fields } = usePeriod();
   const { rows, loading, reload } = useReport(reportsApi.ebitda, from, to, valid);
   const [excluded, setExcluded] = useState<number[]>([]);
-  const revenue = rows?.filter((row) => row.isRevenue) ?? [];
-  const expenses = rows?.filter((row) => !row.isRevenue) ?? [];
+  const revenue = rows?.filter((row) => row.isRevenue && !row.isUnassigned) ?? [];
+  const expenses = rows?.filter((row) => !row.isRevenue && !row.isUnassigned) ?? [];
+  const unassigned = rows?.filter((row) => row.isUnassigned) ?? [];
   const operating = expenses.filter((row) => row.categoryId === null || !excluded.includes(row.categoryId));
   const adjustments = expenses.filter((row) => row.categoryId !== null && excluded.includes(row.categoryId));
   const totalRevenue = revenue.reduce((total, row) => total + row.amount, 0);
@@ -54,15 +53,24 @@ export function Ebitda() {
               <div className="stat-value">{formatMoney(totalRevenue)} ₽</div>
             </div>
             <div className="stat">
-              <div className="stat-label">Операционные расходы</div>
+              <div className="stat-label">Операционные расходы (OPEX)</div>
               <div className="stat-value">{formatMoney(totalExpenses)} ₽</div>
             </div>
           </div>
           {rows.length === 0 ? <p>За период нет выручки и расходов.</p> : (
             <div className="ebitda-breakdown">
-              <EbitdaBreakdown title="Выручка по категориям" rows={revenue} total={totalRevenue} />
-              <EbitdaBreakdown title="Операционные расходы по категориям" rows={operating} total={totalExpenses} />
+              <EbitdaBreakdown title="Выручка по атрибутам" rows={revenue} total={totalRevenue} />
+              <EbitdaBreakdown title="Операционные расходы по атрибутам" rows={operating} total={totalExpenses} />
             </div>
+          )}
+          {unassigned.length > 0 && (
+            <EbitdaBreakdown title="Остальное · к разбору"
+              rows={unassigned.map((row) => ({
+                ...row,
+                category: row.isRevenue ? 'Поступления' : 'Расходы',
+                amount: row.isRevenue ? row.amount : -row.amount,
+              }))}
+              total={unassigned.reduce((total, row) => total + (row.isRevenue ? row.amount : -row.amount), 0)} />
           )}
           {adjustments.length > 0 && (
             <EbitdaBreakdown title="Исключено из EBITDA" rows={adjustments}
@@ -100,11 +108,11 @@ function EbitdaBreakdown({ title, rows, total }: {
       {rows.length === 0 ? <p className="muted">Нет начислений за период.</p> : (
         <div className="table-scroll">
           <table className="table" aria-label={title}>
-            <thead><tr><th scope="col">Категория</th><th scope="col" className="num">Сумма, ₽</th></tr></thead>
+            <thead><tr><th scope="col">Атрибут</th><th scope="col" className="num">Сумма, ₽</th></tr></thead>
             <tbody>
               {rows.toSorted((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).map((row) => (
-                <tr key={row.categoryId ?? 'uncategorized'}>
-                  <td>{row.category ?? 'Без категории'}</td>
+                <tr key={row.categoryId ?? row.category ?? 'other'}>
+                  <td>{row.category ?? 'Остальное'}</td>
                   <td className="num">{formatMoney(row.amount)}</td>
                 </tr>
               ))}

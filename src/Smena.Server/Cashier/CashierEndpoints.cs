@@ -102,6 +102,17 @@ internal static class CashierEndpoints
         SmenaDbContext db,
         CancellationToken cancellationToken)
     {
+        if (kind is "incomeAttribute" or "expenseAttribute")
+        {
+            var attributeKind = kind == "incomeAttribute" ? CategoryKind.Revenue : CategoryKind.Expense;
+            var attributes = await Category.ManualAttributes(db.Categories.AsNoTracking(), attributeKind)
+                .OrderBy(category => category.Name)
+                .Select(category => new CategoryResponse(category.Id, category.Name, false,
+                    category.IsCustomOpex || EF.Functions.Like(category.Code, "expense.opex.%")))
+                .ToListAsync(cancellationToken);
+            return TypedResults.Ok(attributes);
+        }
+
         CategoryKind? categoryKind = kind switch
         {
             "safeIncome" => CategoryKind.SafeIncome,
@@ -119,7 +130,8 @@ internal static class CashierEndpoints
             where category.Kind == requested && !category.IsArchived && category.CounterAccountId != null
             join account in db.Accounts.AsNoTracking() on category.CounterAccountId equals account.Id
             orderby category.Name
-            select new CategoryResponse(category.Id, category.Name, account.Kind == AccountKind.Expense))
+            select new CategoryResponse(category.Id, category.Name, account.Kind == AccountKind.Expense,
+                category.IsCustomOpex || category.Code != null && EF.Functions.Like(category.Code, "safe.opex.%")))
             .ToListAsync(cancellationToken);
 
         return TypedResults.Ok(categories);
@@ -159,7 +171,7 @@ internal static class CashierEndpoints
         }
 
         var result = await operations.MoveSafeAsync(
-            isIncome, request.CategoryId, request.Amount, request.Comment, key, CashierActor(user), cancellationToken);
+            isIncome, request, key, CashierActor(user), cancellationToken);
 
         return await ToResponseAsync(result, ledger, cancellationToken);
     }

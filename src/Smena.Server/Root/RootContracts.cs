@@ -48,7 +48,8 @@ public sealed record EmployeeUpdateRequest(string? Name, int HourlyRate, bool Is
 
 public sealed record OperationLineResponse(int Amount, string? Note);
 
-public sealed record EbitdaLineResponse(int? CategoryId, string? Category, bool IsRevenue, long Amount, bool CanExclude);
+public sealed record EbitdaLineResponse(int? CategoryId, string? Category, bool IsRevenue, long Amount, bool CanExclude,
+    bool IsUnassigned = false);
 
 public sealed record OperationListItem(
     Guid Id,
@@ -88,6 +89,8 @@ public sealed record ExpenseCategoryChoice(int Id, string Name);
 
 public sealed record ExpenseCategoryEdit(int? CurrentCategoryId, IReadOnlyList<ExpenseCategoryChoice> Choices);
 
+public sealed record OperationAttributeResponse(int? Id, string? Name, IReadOnlyList<ExpenseCategoryChoice> Choices);
+
 public sealed record OperationDetail(
     Guid Id,
     OperationType Type,
@@ -100,7 +103,8 @@ public sealed record OperationDetail(
     string? CancelReason,
     IReadOnlyList<TransactionResponse> Transactions,
     ShiftDetail? Shift,
-    ExpenseCategoryEdit? ExpenseCategory = null);
+    ExpenseCategoryEdit? ExpenseCategory = null,
+    OperationAttributeResponse? Attribute = null);
 
 public sealed record CancelRequest(string? Reason);
 
@@ -114,7 +118,7 @@ public sealed record InventoryRequest(IReadOnlyList<Guid>? EmployeeIds, int Tota
 /// <param name="EmployeeId">Нужен только для Employee.</param>
 /// <param name="Amount">Для сотрудника со знаком: плюс — клуб должен ему, минус — он клубу.</param>
 /// <param name="Comment">Необязательный комментарий.</param>
-public sealed record OpeningRequest(OpeningTarget Target, Guid? EmployeeId, int Amount, string? Comment);
+public sealed record OpeningRequest(OpeningTarget Target, Guid? EmployeeId, int Amount, string? Comment, DateOnly? Date = null);
 
 public sealed record OperationDoneResponse(Guid OperationId, bool Replayed);
 
@@ -144,7 +148,9 @@ public sealed record RootCategoryResponse(
     bool IsSystem,
     bool IsArchived,
     string? CounterAccount,
-    string? CounterCategory);
+    string? CounterCategory,
+    bool IsOpex = false,
+    bool CanAssign = false);
 
 /// <param name="Kind">Справочник, в который добавляется категория.</param>
 /// <param name="Name">Название.</param>
@@ -177,7 +183,8 @@ public sealed record SettingsBody(
     int? TelegramSafeThreadId,
     int? TelegramExpensesThreadId,
     long? TelegramSalaryChatId,
-    IReadOnlyList<ChannelSettings>? Channels);
+    IReadOnlyList<ChannelSettings>? Channels,
+    decimal? UsnBankReservePercent = null);
 
 [JsonSourceGenerationOptions(System.Text.Json.JsonSerializerDefaults.Web, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(LoginRequest))]

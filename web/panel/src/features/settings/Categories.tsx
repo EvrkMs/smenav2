@@ -2,50 +2,25 @@ import { useState } from 'react';
 import type { Category, CategoryKind } from '../../api/contracts';
 import { configurationApi } from '../../api/configuration';
 import { useCall, useLoad } from '../../api/hooks';
-import { Button, Panel, Select, TextField } from '../../components/ui/primitives';
+import { reportsApi } from '../../api/reports';
+import { Button, Checkbox, Panel, TextField } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/Toast';
 
-const kinds: { kind: CategoryKind; title: string; hint: string }[] = [
-  { kind: 'SafeExpense', title: 'Расходы сейфа', hint: 'выбирает администратор на кассе' },
-  { kind: 'SafeIncome', title: 'Приходы сейфа', hint: 'выбирает администратор на кассе' },
-  { kind: 'BankExpense', title: 'Расходы банка', hint: 'для вкладки «Банк»' },
-  { kind: 'BankIncome', title: 'Приходы банка', hint: 'для вкладки «Банк»' },
-  { kind: 'Expense', title: 'Расходы (P&L)', hint: 'создаются сами вместе с категориями сейфа и банка' },
-  { kind: 'Revenue', title: 'Выручка (P&L)', hint: 'создаются сами вместе с категориями сейфа и банка' },
-  { kind: 'Employee', title: 'Операции с сотрудником', hint: 'служебные' },
+const kinds: { kind: CategoryKind; title: string }[] = [
+  { kind: 'Expense', title: 'Расходы' },
+  { kind: 'Revenue', title: 'Поступления' },
 ];
 
-/** Какие вторые счета подходят категории: у расхода деньги уходят, у прихода — приходят. */
-const counterOptions: Record<string, [string, string][]> = {
-  SafeExpense: [
-    ['expense', 'Расходы — трата'],
-    ['bank', 'Банк — деньги отнесли в банк'],
-  ],
-  SafeIncome: [
-    ['revenue', 'Выручка — поступление'],
-    ['bank', 'Банк — деньги сняли с банка'],
-  ],
-  BankExpense: [
-    ['expense', 'Расходы — трата'],
-    ['safe', 'Сейф — деньги сняли в сейф'],
-  ],
-  BankIncome: [
-    ['revenue', 'Выручка — поступление'],
-    ['safe', 'Сейф — деньги внесли из сейфа'],
-  ],
-};
-
-/** Справочники категорий. У каждого вида счёта — свой. */
 export default function Categories() {
   const { data, loading, reload } = useLoad(configurationApi.categories, []);
-  const [kind, setKind] = useState<CategoryKind>('SafeExpense');
+  const [kind, setKind] = useState<CategoryKind>('Expense');
   const [adding, setAdding] = useState(false);
   const group = kinds.find((entry) => entry.kind === kind)!;
   const categories = data?.filter((item) => item.kind === kind);
 
   return (
     <div className="directory-layout">
-      <Panel title="Справочники">
+      <Panel title="Атрибуты">
         <div className="directory-list">
           {kinds.map((entry) => (
             <button type="button" key={entry.kind} aria-pressed={entry.kind === kind}
@@ -57,14 +32,14 @@ export default function Categories() {
       </Panel>
       <div className="grid min-w-0 gap-3">
         <Panel title={group.title}>
-          <p className="muted">{group.hint}</p>
+          <p className="muted">Для операций сейфа и банка. Атрибут можно назначить при записи или позже в журнале.</p>
           {!data ? loading ? <p>Загружаю…</p> : <Button onClick={reload}>Повторить загрузку</Button> :
             categories?.length ? (
               <div className="table-scroll"><table className="table"><tbody>
                 {categories.map((item) => <CategoryRow key={item.id} category={item} onChanged={reload} />)}
               </tbody></table></div>
-            ) : <p>Категорий пока нет.</p>}
-          {counterOptions[kind] && <Button onClick={() => setAdding(!adding)}>{adding ? 'Закрыть форму' : 'Добавить категорию'}</Button>}
+            ) : <p>Атрибутов пока нет.</p>}
+          <Button onClick={() => setAdding(!adding)}>{adding ? 'Закрыть форму' : 'Добавить атрибут'}</Button>
         </Panel>
         {adding && <AddCategory key={kind} kind={kind} onDone={() => { reload(); setAdding(false); }} />}
       </div>
@@ -93,13 +68,8 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
         ) : (
           <>
             {category.name}
-            {category.isSystem && <span className="badge">системная</span>}
-            {category.counterAccount && (
-              <div className="muted">
-                → {category.counterAccount}
-                {category.counterCategory && category.counterCategory !== category.name && `: ${category.counterCategory}`}
-              </div>
-            )}
+            {category.isSystem && !category.canAssign && <span className="badge">автоматически</span>}
+            {category.isOpex && <span className="badge">OPEX</span>}
           </>
         )}
       </td>
@@ -133,38 +103,31 @@ function AddCategory({ kind, onDone }: { kind: CategoryKind; onDone: () => void 
   const call = useCall();
   const toast = useToast();
   const [name, setName] = useState('');
-  const [counter, setCounter] = useState(counterOptions[kind][0][0]);
+  const [isOpex, setIsOpex] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  const counters = counterOptions[kind] ?? [];
-
 
   const submit = async () => {
     if (!name.trim()) return toast('error', 'Введите название.');
     setBusy(true);
-    const result = await call(configurationApi.createCategory({ kind, name: name.trim(), counter: counters.length > 0 ? counter : null }));
+    const result = await call((isOpex
+      ? reportsApi.createOpexCategory(name.trim())
+      : configurationApi.createCategory({ kind, name: name.trim(), counter: null })).then(() => true));
     setBusy(false);
     if (result) {
-      toast('success', 'Категория добавлена.');
+      toast('success', 'Атрибут добавлен.');
       setName('');
       onDone();
     }
   };
 
   return (
-    <Panel title="Новая категория">
+    <Panel title="Новый атрибут">
       <div className="inline-fields">
         <TextField label="Название" value={name} onChange={(e) => setName(e.target.value)} />
-        <Select label="Куда идут деньги с другой стороны" value={counter} onChange={(e) => setCounter(e.target.value)}>
-          {counters.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </Select>
+        {kind === 'Expense' && <Checkbox label="Добавлять в план OPEX" checked={isOpex} onChange={setIsOpex} />}
       </div>
       <Button disabled={busy} onClick={submit}>
-        {busy ? 'Добавляю…' : 'Добавить категорию'}
+        {busy ? 'Добавляю…' : 'Добавить атрибут'}
       </Button>
     </Panel>
   );

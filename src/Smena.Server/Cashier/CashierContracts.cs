@@ -106,12 +106,12 @@ public sealed record ShiftRejectedResponse(string Message, ShiftCalculationRespo
 public sealed record ErrorResponse(string Message);
 
 /// <param name="CommentRequired">Без комментария операция с этой категорией не пройдёт.</param>
-public sealed record CategoryResponse(int Id, string Name, bool CommentRequired);
+public sealed record CategoryResponse(int Id, string Name, bool CommentRequired, bool IsOpex = false);
 
 /// <param name="IsSalary">true — выплата ЗП, false — аванс. На учёт влияет только категорией.</param>
 public sealed record PayoutRequest(Guid EmployeeId, int Amount, bool IsSalary, string? Comment);
 
-public sealed record SafeMoveRequest(int CategoryId, int Amount, string? Comment);
+public sealed record SafeMoveRequest(int CategoryId, int Amount, string? Comment, int? AttributeId = null, bool Transfer = false);
 
 /// <param name="SafeBalance">Баланс сейфа после операции.</param>
 public sealed record CashOperationResponse(Guid OperationId, bool Replayed, int SafeBalance);

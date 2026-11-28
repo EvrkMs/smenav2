@@ -207,7 +207,7 @@
 .cash-flow-view { container-type: inline-size; }
 .cash-flow-sections {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1px;
   background: var(--border-strong);
   border: 1px solid var(--border-strong);
@@ -228,7 +228,6 @@
   font-size: 19px;
   font-weight: 600;
 }
-.cash-flow-section-note { margin: -5px 0 8px; font-size: 12px; }
 .cash-flow-figures { width: 100%; border-collapse: collapse; font-size: 13px; }
 .cash-flow-figures th {
   padding: 8px 8px 8px 0;
@@ -247,7 +246,6 @@
 .cash-flow-figures tfoot { border-top: 1px solid var(--border-strong); }
 .cash-flow-figures tfoot th, .cash-flow-figures tfoot td { font-weight: 600; padding-block: 12px; }
 .cash-flow-section:first-child tfoot td { color: var(--amber); }
-.cash-flow-due { display: block; margin-top: 3px; font-size: 11px; }
 .cash-flow-inspect {
   padding: 0;
   border: 0;
